@@ -1,0 +1,33 @@
+[build]
+  command = "npm run build:vercel"
+  publish = "dist"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/games"
+  to = "/works/library/api/games.json"
+  status = 200
+
+[[redirects]]
+  from = "/works/library/api/games"
+  to = "/works/library/api/games.json"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from = "/works/tasay/*"
+  to = "/works/tasay/index.html"
+  status = 200
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store"
+    X-Content-Type-Options = "nosniff"
