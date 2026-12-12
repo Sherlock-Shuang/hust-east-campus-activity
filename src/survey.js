@@ -752,15 +752,22 @@ async function loadDataset(data, manifest = {}) {
   // Queue common building shaders while planning the forest and traffic.
   // compile() submits programs, leaving the driver time to link in parallel.
   // Skip custom windows and street shaders until their lighting is installed.
-  function prepareMaterials(root){
+  function prepareMaterials(root,spawnView=false){
     if(graphicsSuspended||!renderer.extensions.has('KHR_parallel_shader_compile'))return;
-    const seen=new Set(),samples=new THREE.Group();
+    const seen=new Map(),samples=new THREE.Group(),clip=new THREE.Frustum();
+    if(spawnView){
+      camera.updateMatrixWorld();
+      scene.updateMatrixWorld();
+      clip.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    }
     root.traverseVisible(o=>{
-      if(!o.isMesh||o.isSkinnedMesh)return;
+      if(!o.isMesh||o.isSkinnedMesh||o.count===0)return;
+      if(spawnView&&o.frustumCulled&&!clip.intersectsObject(o))return;
       const materials=Array.isArray(o.material)?o.material:[o.material];
-      if(materials.some(m=>!m.isMeshStandardMaterial||m.transparent||m.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile))return;
-      if(materials.every(m=>seen.has(m)))return;
-      for(const m of materials)seen.add(m);
+      if(!spawnView&&materials.some(m=>!m.isMeshStandardMaterial||m.transparent||m.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile))return;
+      const variant=o.isInstancedMesh?(o.instanceColor?4:2):1;
+      if(materials.every(m=>seen.get(m)&variant))return;
+      for(const m of materials)seen.set(m,(seen.get(m)||0)|variant);
       // Non-owning list, keep the actual parents and transforms unchanged.
       samples.children.push(o);
     });
@@ -843,6 +850,10 @@ async function loadDataset(data, manifest = {}) {
     }catch{}
     commute.setPerformanceBudget?.({trafficHz:qualityBudget.trafficHz,detailDistanceScale:qualityBudget.detailDistanceScale});
     navigation.setData(campus,model);
+    // Queue the final material variants together instead of waiting for a GPU
+    // round trip at the first draw of each lamp, road, rider and glass shader.
+    commute.visual.update(camera);
+    prepareMaterials(scene,true);
   } catch (error) {
     const selector = document.querySelector('.transport-selector') || $("commute-panel");
     if (selector) selector.hidden = true;
