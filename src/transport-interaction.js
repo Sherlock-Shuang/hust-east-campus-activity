@@ -10,13 +10,14 @@ export function createTransportInteraction({motion,sources=[],notify=()=>{},onCh
   let mounted=null;
   function boardingAccess(item){
     const at=item.mode==='boat'&&item.boardingPose?item.boardingPose:item,pose=motion.state;
+    if(pose.grounded===false)return '落地后再使用载具';
     if(![at.x,at.y,at.z,item.x,item.y,item.z,item.yaw].every(Number.isFinite))return '载具位置无效，请重新靠近';
     if(distance(pose,at)>(item.interactionRadius??pickupRanges[item.mode]??2.8))return '请靠近载具后再按 F';
     if(Math.abs(pose.y-at.y)>.45||item.mode==='boat'&&Math.abs(at.y-item.y)>.6)return '请到载具所在的同一层或可登船岸边';
     return '';
   }
   function nearest(){
-    if(motion.state.mode!=='walk')return null;
+    if(motion.state.mode!=='walk'||motion.state.grounded===false)return null;
     const pose=motion.state;
     return sources.map(source=>({source,item:source.nearest(pose)})).filter(hit=>hit.item&&!boardingAccess(hit.item))
       .sort((a,b)=>distance(pose,a.item.boardingPose||a.item)-distance(pose,b.item.boardingPose||b.item))[0]||null;

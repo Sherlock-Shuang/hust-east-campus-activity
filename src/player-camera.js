@@ -300,7 +300,15 @@ const VEHICLE_FRAMING = {
   hoverboard: { distance: 8.8, aim: 2, pitch: .12, fov: 62, speedScale: 36, lead: 4.4, pullback: 2.1, widen: 8 },
 };
 
-function clipCameraSegment(start, end, {world, groundAt}, radius = 0) {
+// Live third-person framing. Keep the stateless camera and exhibit views
+// unchanged, and let users opt out of speed lens effects in comfort mode.
+const TRACKING={
+  walk:{...VEHICLE_FRAMING.walk,distance:4.85,aim:1.24,pitch:.25,speedScale:6.8,pullback:.9,widen:6},
+  scooter:{...VEHICLE_FRAMING.scooter,distance:6.1,aim:1.32,pitch:.205,speedScale:10,pullback:1.05,widen:6},
+  helicopter:{...VEHICLE_FRAMING.helicopter,widen:5,pullback:1.4},
+};
+
+export function clipCameraSegment(start, end, {world, groundAt}, radius = 0) {
   const dx = end.x - start.x, dz = end.z - start.z;
   const horizontal = Math.hypot(dx, dz) || 1;
   // A small near-plane volume, not just a centre ray. This also catches a wall
@@ -345,11 +353,11 @@ export function createVehicleCameraRig() {
   let transition=null, renderedPosition=null, renderedTarget=null, renderedFov=58, renderedLift=0;
   let centering=false,centeringHeading=null,firstHeading=0;
   let followRelease=1;
-  let groundFrameY=null;
+  let groundFrameY=null,sideAngle=0;
   function reset(state, angle=state.yaw||0) {
     heading=wrapAngle(angle);ready=false;position=null;target=null;previousOrigin=null;
     firstHeading=heading;speed=Math.abs(finite(state.speed,0));velocity={x:0,y:0,z:0};
-    activeMode=null;activeView=null;lead=0;transition=null;renderedPosition=null;renderedTarget=null;renderedLift=0;centering=false;centeringHeading=null;followRelease=1;groundFrameY=null;
+    activeMode=null;activeView=null;lead=0;transition=null;renderedPosition=null;renderedTarget=null;renderedLift=0;centering=false;centeringHeading=null;followRelease=1;groundFrameY=null;sideAngle=0;
   }
   function rotate(delta) { heading=wrapAngle(heading+finite(delta,0));centering=false;centeringHeading=null; }
   function recenter(state) {
@@ -361,7 +369,7 @@ export function createVehicleCameraRig() {
   }
   function update(state, dt, options={}) {
     const h=Math.max(0,Math.min(.1,finite(dt,0)));
-    const profile=VEHICLE_FRAMING[state.mode]||VEHICLE_FRAMING.walk;
+    const profile=options.tracking&&TRACKING[state.mode]||VEHICLE_FRAMING[state.mode]||VEHICLE_FRAMING.walk;
     const board=state.mode==='hoverboard';
     const view=options.view||'third';
     const origin={x:finite(state.x,0),y:finite(state.y,0),z:finite(state.z,0)};
@@ -377,10 +385,13 @@ export function createVehicleCameraRig() {
     // Treads move the feet immediately. Carry the eye and aim
     // together over small grounded steps, without delaying horizontal movement
     // or changing pitch. Falls, teleports and mode/view switches stay immediate.
-    const previousGroundY=groundFrameY??origin.y;
+    // Let the jumper rise in the frame. The lens follows the long arc, never
+    // the little pelvis and foot motions. First person stays at the actual eye.
+    const chaseY=origin.y-(view==='third'&&state.mode==='walk'?(state.strideHeight||0)*.53:0);
+    const previousGroundY=groundFrameY??chaseY;
     const easeGround=state.mode==='walk'&&state.grounded!==false&&
       (!state.waterMode||state.waterMode==='dry')&&!snap&&previousOrigin&&Math.abs(origin.y-previousOrigin.y)<.5;
-    groundFrameY=easeGround?damp(previousGroundY,origin.y,options.comfortable?12:18,h):origin.y;
+    groundFrameY=easeGround?damp(previousGroundY,chaseY,options.comfortable?12:18,h):chaseY;
     const bodyHeading=finite(state.yaw,0);
     if (!ready) heading=finite(options.heading,heading);
     if (Number.isFinite(options.heading)) heading=wrapAngle(options.heading);
@@ -412,6 +423,9 @@ export function createVehicleCameraRig() {
     const leadTarget=options.comfortable||options.lookLocked?0:profile.lead*speedBlend*Math.sign(finite(state.speed,0));
     lead=snap?leadTarget:damp(lead,leadTarget,6,h);
     let desired;
+    const sideTarget=options.sideTrack&&view==='third'?1.10:0;
+    sideAngle=snap?sideTarget:damp(sideAngle,sideTarget,5.5,h);
+    if(Math.abs(sideAngle-sideTarget)<.001)sideAngle=sideTarget;
     if (view==='first') {
       // Relative mouse input keeps its full control heading immediately. Filter
       // only the rendered eye direction for 25 ms to suppress event batching,
@@ -434,8 +448,12 @@ export function createVehicleCameraRig() {
       // Looking above the horizon rotates a walker's optical axis, not the
       // boom into the ground. Keep the eye at chest height or above.
       const boomPitch=state.mode==='walk'?Math.max(0,pitch):pitch;
-      const desiredPosition={x:origin.x+Math.sin(heading)*Math.cos(boomPitch)*reach,
-        y:groundFrameY+profile.aim+Math.sin(boomPitch)*reach,z:origin.z+Math.cos(heading)*Math.cos(boomPitch)*reach};
+      // An optional low side dolly changes only the lens. The navigation
+      // basis and the avatar's path never feed back into one another.
+      const boomHeading=heading+sideAngle;
+      const elevation=boomPitch*(1-.68*sideAngle);
+      const desiredPosition={x:origin.x+Math.sin(boomHeading)*Math.cos(elevation)*reach,
+        y:groundFrameY+profile.aim+Math.sin(elevation)*reach,z:origin.z+Math.cos(boomHeading)*Math.cos(elevation)*reach};
       desiredPosition.y=Math.max(desiredPosition.y,groundHeight(options.groundAt,desiredPosition)+CLEARANCE+.18);
       desired={position:desiredPosition,target:clearLook};
       if (snap) {position={...desired.position};target={...desired.target};velocity={x:0,y:0,z:0};}

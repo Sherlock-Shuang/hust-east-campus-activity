@@ -42,6 +42,7 @@ import './player-guide.css';
 import {createCampusNavigation} from './campus-navigation.js';
 import {createExplorationGuide} from './exploration-guide.js';
 import './campus-interface.css';
+import './player-flow.css';
 import {createFrameMetrics} from './frame-metrics.js';
 import {createGraphicsRecovery} from './graphics-recovery.js';
 import {mountRuntimeDiagnostics} from './runtime-diagnostics.js';

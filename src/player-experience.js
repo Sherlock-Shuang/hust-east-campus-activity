@@ -1,3 +1,4 @@
+import {createPlayerWake} from './player-wake.js';
 import {createCampusSurfboards} from './campus-surfboards.js';
 import {createCampusWaterControls} from './campus-water-controls.js';
 import {renderControlHints} from './control-hints.js';
@@ -7,7 +8,7 @@ import { installRoadsterReferences } from './roadster-references.js';
 import { createPlayerMotion } from './player-motion.js';
 import { createPlayerModels } from './player-models.js';
 import { createWebSwingAudio } from './web-swing-audio.js';
-import { createVehicleCameraRig, createTraversalCameraRig, WALK_MIN_PITCH } from './player-camera.js';
+import { createVehicleCameraRig, createTraversalCameraRig, clipCameraSegment, WALK_MIN_PITCH } from './player-camera.js';
 import { getBuildingProfile } from './building-profiles.js';
 import { getReconstructionBuildings } from './campus-feature-selection.js';
 import { createPlayerPointerLock } from './player-pointer-lock.js';
@@ -49,20 +50,64 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   const $ = id => document.getElementById(id), world = createPlayerWorld(model,{movableParking:!!scooterTransport});
   const updateElement = (id, properties) => {
     const element = $(id);
-    if (element) Object.assign(element, properties);
+    if(element)for(const k in properties)if(element[k]!==properties[k])element[k]=properties[k];
   };
   const motion = createPlayerMotion({route,world,traffic:()=>scooterTransport?[...simulation.agents,...scooterTransport.parkedAgents]:simulation.agents,getPoseAt:simulation.getPoseAt});
   const spawnPose = getCampusPlayerSpawn(model);
   const models = createPlayerModels(THREE,{groundAt:motion.groundAt}), spiderCamera=createTraversalCameraRig(), vehicleCamera=createVehicleCameraRig(), webAudio=createWebSwingAudio();
   const disposeReferences=installRoadsterReferences(),disposeHoverboardReferences=installHoverboardReferences();
-  scene.add(models.group); models.group.visible = false;
+  const wake=createPlayerWake(THREE);
+  scene.add(models.group,wake.mesh); models.group.visible = false;
   const worldTransport=scooterTransport?createWorldTransport({THREE,scene,model,route,simulation,playerModels:models,groundAt:motion.groundAt,canPlaceMode:motion.canPlaceMode,additionalItems:additionalTransport}):null;
-  const interaction=worldTransport||transportSources?createTransportInteraction({motion,sources:transportSources||[worldTransport,scooterTransport],notify,onChange:mode=>{if(mode==='scooter')models.setScooterAppearance(interaction.mounted.item.appearance);enter(mode);}}):null;
+  const interaction=worldTransport||transportSources?createTransportInteraction({motion,sources:transportSources||[worldTransport,scooterTransport],notify,onChange:mode=>{if(mode==='scooter')models.setScooterAppearance(interaction.mounted.item.appearance);enter(mode,true);}}):null;
   const keys = new Set(), held = new Set(), pulses = new Map(), listeners = [];
   const mobileHeld=new Set();let mobileControls=null,waterControls=null,mobileAxes={forward:0,sideways:0},preferencesUI=null;
   let active=false, suspended=false, initialized=false, skyQrVisible=false, view='third', yawOffset=0, pitch=.25, distance, drag=null, mouseLook=null,
     cruise=false, liftTarget=null, landing=false, uiElapsed=0, savedNear=camera.near, savedFov=camera.fov, disposed=false, immersive=true, driveImmersive=true, suitView=false, lookHold=0, manualPitch=false, steeringSideways=false, suitAngle=0, suitPitch=.03, suitDistance=3.15;
   const aimPosition=new THREE.Vector3();
+  let handoff=null,continuous=false,cleanView=false,sideTrack=false,closeCamera=false;
+  function toggleTracking(){
+    if(!active||inputBlocked()||motion.state.mode==='spider')return;
+    if(view!=='third')setView('third');
+    sideTrack=!sideTrack;updateUI();focusCanvas();
+  }
+  function setCleanView(value){
+    cleanView=value;
+    document.body.classList.toggle('campus-clean-view',value);
+    if(value)canvas.focus({preventScroll:true});
+  }
+  const limits={walk:7.8,scooter:10.4,roadster:28,helicopter:26,hoverboard:36,boat:9,spider:32};
+  let meterTime=0;
+  function updateMotionDisplay(dt){
+    const s=motion.state;
+    wake.update(s,dt,view==='third'&&!reduced?.matches&&!suitView&&models.group.visible);
+    meterTime+=dt;
+    if(meterTime<.08)return;
+    meterTime=0;
+    const speed=Math.hypot(s.speed||0,s.verticalSpeed||0);
+    updateElement('motion-readout',{hidden:speed<.3});
+    updateElement('motion-speed',{textContent:String(Math.round(speed*3.6))});
+    const bar=$('motion-fill');
+    if(bar){
+      const scale=Math.min(1,speed/limits[s.mode]).toFixed(2);
+      if(bar.dataset.ratio===scale)return;
+      bar.dataset.ratio=scale;
+      bar.style.transform='scaleX('+scale+')';
+      bar.dataset.boost=String(scale>.62);
+    }
+  }
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const movingKeys=new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight']);
+  function transferCamera(){
+    // Blend from the actual rendered eye, even if a second transfer interrupts
+    // a view switch. The new mode owns the input heading from frame one.
+    const forward=camera.getWorldDirection(aimPosition);
+    const heading=sideTrack?vehicleCamera.heading:Math.atan2(-forward.x,-forward.z);
+    handoff={age:0,eye:camera.position.clone(),orientation:camera.quaternion.clone(),fov:camera.fov};
+    spiderCamera.reset(motion.state,heading);vehicleCamera.reset(motion.state,heading);
+    lookHold=.4;distance=undefined;yawOffset=0;
+    if(manualPitch)pitch=clampLookPitch(pitch);
+  }
   let storage;try{storage=window.localStorage;}catch{}
   const preferences=createControlPreferences({storage,defaults:COMFORT_CONTROL_DEFAULTS,onChange:applyPreferences});
   let comfortableCamera=preferences.value.comfortableCamera,escapeReleaseUntil=0;
@@ -74,7 +119,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   function applyPreferences(value){comfortableCamera=value.comfortableCamera;mobileControls?.setJoystickScale(value.joystickScale);updateElement('look-sensitivity',{value:String(value.sensitivity)});updateElement('look-sensitivity-value',{textContent:`${value.sensitivity.toFixed(2)}×`});preferencesUI?.refresh();releaseLookContact();updateUI();invalidate();}
   const followPosition = new THREE.Vector3(), lookTarget = new THREE.Vector3();
   const modeNames={walk:'步行探索',scooter:'电动车骑行',helicopter:'直升机探索',roadster:'特斯拉 · 喷气跑车',hoverboard:'电动飞行器',spider:'蜘蛛侠 · 蛛丝摆荡',boat:'湖上游艇'};
-  const codes=new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE','KeyF','KeyX','KeyG','KeyT','Space','ShiftLeft','ShiftRight','KeyV','KeyC','KeyL','Escape']);
+  const codes=new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE','KeyF','KeyX','KeyG','KeyT','Space','ShiftLeft','ShiftRight','KeyV','KeyC','KeyL','KeyH','KeyR','Escape']);
   // Pause guards every event entry point, including optional host/touch controls.
   const actionEvents=new Set(['keydown','pointerenter','pointerdown','pointermove','mousedown','mousemove','wheel','click','input','change']);
   const on=(el,type,fn,options)=>{if(!el)return;const handler=e=>{if(suspended&&actionEvents.has(type))return;return fn(e);};el.addEventListener(type,handler,options);listeners.push(()=>el.removeEventListener(type,handler,options));};
@@ -134,7 +179,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
       if(active&&current?.item.id===hit.item.id&&ensureSpider())return interaction.mount(current);
     },`suit:${hit.item.id}`);
     if(hit?.item.mode==='spider'&&!ensureSpider())return {ok:false,reason:'战衣暂未准备成功'};
-    return interaction.interact();
+    return interaction.mounted?interaction.dismount():interaction.mount(hit);
   }
   function minimumLookPitch(mode=motion.state.mode){return skyQrVisible&&(mode==='walk'||mode==='spider')?WALK_MIN_PITCH:-.35;}
   function clampLookPitch(value){return Math.max(minimumLookPitch(),Math.min(.85,value));}
@@ -154,10 +199,10 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     }
     invalidate();
   }
-  function recenter(preserveVehicleCamera=false,smooth=false){mouseLook=null;yawOffset=0;pitch=view==='first'?.04:motion.state.mode==='spider'?.18:motion.state.mode==='hoverboard'?.12:motion.state.mode==='roadster'?.15:.25;distance=undefined;manualPitch=false;lookHold=0;spiderCamera.reset(motion.state);if(smooth)vehicleCamera.recenter(motion.state);else if(!preserveVehicleCamera)vehicleCamera.reset(motion.state,motion.state.yaw);}
-  function setImmersive(value){immersive=!!value;document.body.classList.toggle('spider-immersive',active&&motion.state.mode==='spider'&&immersive);document.body.classList.toggle('drive-immersive',active&&['roadster','hoverboard'].includes(motion.state.mode)&&driveImmersive);window.dispatchEvent(new Event('resize'));}
+  function recenter(preserveVehicleCamera=false,smooth=false){handoff=null;sideTrack=false;closeCamera=false;mouseLook=null;yawOffset=0;pitch=view==='first'?.04:motion.state.mode==='spider'?.18:motion.state.mode==='hoverboard'?.12:motion.state.mode==='roadster'?.15:.25;distance=undefined;manualPitch=false;lookHold=0;spiderCamera.reset(motion.state);if(smooth)vehicleCamera.recenter(motion.state);else if(!preserveVehicleCamera)vehicleCamera.reset(motion.state,motion.state.yaw);}
+  function setImmersive(value,resize=true){immersive=!!value;document.body.classList.toggle('spider-immersive',active&&motion.state.mode==='spider'&&immersive);document.body.classList.toggle('drive-immersive',active&&['roadster','hoverboard'].includes(motion.state.mode)&&driveImmersive);if(resize)window.dispatchEvent(new Event('resize'));}
   function stopSuitView(){if(!suitView)return;suitView=false;recenter();updateUI();}
-  function queueJump(){const s=motion.state;const freeAir=!['approach','perch'].includes(s.pointPhase)&&!s.grounded&&!s.anchor&&!s.wallContact&&s.airTime>.12;pulses.set(freeAir?'zip':'jump',.12);}
+  function queueJump(){const s=motion.state;if(s.mode==='walk'){if(s.waterMode==='dry')pulses.set('stride',.1);return;}const freeAir=!['approach','perch'].includes(s.pointPhase)&&!s.grounded&&!s.anchor&&!s.wallContact&&s.airTime>.12;pulses.set(freeAir?'zip':'jump',.12);}
   function cameraFrame(dt,snap=false){
     const spider=motion.state.mode==='spider';
     const cameraState=suitView?{...motion.state,vx:0,vz:0,speed:0,verticalSpeed:0,grounded:true,anchor:null,candidateAnchor:null,lean:0,zipActive:false,diving:false,pointPhase:'idle',pointTarget:null,trickActive:false,trickBlend:0}:motion.state;
@@ -165,14 +210,34 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
       lookLocked:pointerLock.locked||lookHold>0||!!drag||mobileControls?.looking||!!mouseLook?.looking||steeringSideways||suitView,comfortable:comfortableCamera,
       heading:suitView?suitAngle:undefined,
       pitch:suitView?suitPitch:(manualPitch||view==='first'?pitch:undefined),distance:suitView?suitDistance:distance
-    }):vehicleCamera.update(motion.state,dt,{view,snap,world,groundAt:motion.groundAt,lookLocked:motion.state.mode==='walk'||pointerLock.locked||lookHold>0||!!drag||mobileControls?.looking||!!mouseLook?.looking,comfortable:comfortableCamera,pitch:manualPitch||view==='first'?pitch:undefined,distance:distance??(motion.state.waterMode==='surf'?5.8:undefined),baseFov:motion.state.waterMode==='surf'?68:motion.state.mode==='roadster'?58:undefined});
+    }):vehicleCamera.update(motion.state,dt,{view,snap,sideTrack,tracking:view==='third'&&motion.state.waterMode==='dry',world,groundAt:motion.groundAt,lookLocked:motion.state.mode==='walk'||pointerLock.locked||lookHold>0||!!drag||mobileControls?.looking||!!mouseLook?.looking,comfortable:comfortableCamera,pitch:manualPitch||view==='first'?pitch:undefined,distance:distance??(motion.state.waterMode==='surf'?5.8:undefined),baseFov:motion.state.waterMode==='surf'?68:motion.state.mode==='roadster'?58:undefined});
     followPosition.set(desired.position.x,desired.position.y,desired.position.z);
     lookTarget.set(desired.target.x,desired.target.y,desired.target.z);
     camera.position.copy(followPosition);controls.target.copy(lookTarget);camera.lookAt(lookTarget);
     if(!spider)models.group.visible=active&&view==='third'&&!(['roadster','hoverboard'].includes(motion.state.mode)&&desired.transitioning);
     if(spider&&desired.roll)camera.rotateZ(desired.roll);
     const targetFov=spider?(suitView?45:desired.fov??58):(desired.fov??savedFov);
-    const nextFov=suitView?targetFov:Math.max(45,Math.min(82,targetFov+preferences.value.fovOffset));
+    let nextFov=suitView?targetFov:Math.max(45,Math.min(82,targetFov+preferences.value.fovOffset));
+    if(handoff){
+      handoff.age+=dt;
+      const t=Math.min(1,handoff.age/(reduced?.matches?.12:.38)),ease=t*t*(3-2*t);
+      followPosition.lerp(handoff.eye,1-ease);
+      const s=motion.state,origin={x:s.x,y:s.y+1.05,z:s.z};
+      camera.position.copy(clipCameraSegment(origin,followPosition,{world,groundAt:motion.groundAt},.24));
+      camera.quaternion.slerp(handoff.orientation,1-ease);
+      camera.getWorldDirection(aimPosition);
+      controls.target.copy(camera.position).addScaledVector(aimPosition,Math.max(.5,lookTarget.distanceTo(followPosition)));
+      nextFov+=(handoff.fov-nextFov)*(1-ease);
+      if(t>=1)handoff=null;
+    }
+    if(!spider&&view==='third'){
+      // A clipped boom in a doorway or beside a parked vehicle must not
+      // fill the viewport with a backpack. Hysteresis avoids one-frame pops.
+      const s=motion.state;
+      const minRange=({walk:1.55,scooter:1.85,hoverboard:1.9,roadster:2.65,boat:2.8,helicopter:3.1})[s.mode];
+      closeCamera=Math.hypot(camera.position.x-s.x,camera.position.y-s.y-1.1,camera.position.z-s.z)<minRange+(closeCamera?.22:0);
+      if(closeCamera)models.group.visible=false;
+    }
     if(Math.abs(nextFov-camera.fov)>.005){camera.fov=nextFov;camera.updateProjectionMatrix();}
     if(spider){
       camera.updateMatrixWorld();
@@ -242,10 +307,10 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
       updateElement('web-target-label',{textContent:targetLabel});
     }
     const basics={
-      walk:'WASD 按镜头方向移动 · Shift 加速',
-      scooter:'WASD 骑行 · 空格刹车',
+      walk:'WASD 移动 · Shift 奔跑 · 空格跳跃',
+      scooter:'WASD 骑行 · Shift 加速 · 空格刹车',
       roadster:'WASD 驾驶 · 按住 Q 喷气，松开下落',
-      helicopter:'WASD 移动 · Q / E 升降 · 空格悬停',
+      helicopter:'Q / E 升降 · Shift 加速 · 空格悬停',
       hoverboard:'WASD 移动 · Q / E 升降 · Shift 加速',
       spider:'WASD 控向 · 空格起跳\nE / 左键挂丝 · 松手后重按换点',
       boat:'WASD 航行 · 空格减速 · Shift 加速',
@@ -253,24 +318,29 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     if(s.mode==='walk'&&s.waterMode!=='dry')basics.walk='WASD 移动 · 空格 / Q 上浮 · C / E 下潜 · F 上下板 · G 冲浪';
     const escapeHint=pointerLock.locked?'Esc 释放，再按退出':'Esc 退出';
     const actionHint=!interaction||s.waterMode!=='dry'?'':s.mode==='walk'?'靠近载具 / 战衣 · F 使用':s.mode==='spider'?'F 空中前冲 / 地面脱下战衣':s.mode==='boat'?'靠岸停稳 · F 下船':'停稳落地 · F 下车';
-    const lookHint='移动鼠标转动视角';
-    let helpText=`${lookHint}\n${basics[s.mode]}${actionHint?'\n'+actionHint:''}\n中键 / L 锁定鼠标 · V 切视角 · ${escapeHint}`;
+    const lookHint=spider?'移动鼠标转动视角':'移动鼠标环视 · R 侧跟拍 · C 回正';
+    const trackingButton=$('player-track-toggle');
+    trackingButton.hidden=spider;
+    trackingButton.setAttribute('aria-pressed',String(sideTrack));
+    trackingButton.textContent=sideTrack?'退出跟拍':'侧跟拍';
+    if(s.mode==='walk'&&s.waterMode==='dry')basics.walk+='\n按镜头方向移动 · 奔跑时跳跃可向前跃出';
+    let helpText=`${lookHint}\n${basics[s.mode]}${actionHint?'\n'+actionHint:''}\n中键 / L 锁定鼠标 · V 切视角 · H 净屏 · ${escapeHint}`;
     const nearby=active&&!suspended&&s.waterMode==='dry'?interaction?.nearest():null;
     updateElement('transport-interact',{hidden:!nearby});
     updateElement('transport-interact-label',{textContent:nearby?`${nearby.item.mode==='spider'?'穿上':nearby.item.mode==='boat'?'登上':'驾驶'}${nearby.item.label}`:''});
     updateElement('resume-exploration',{hidden:active||suspended||!interaction});
-    mobileControls?.update({active,suspended,mode:s.mode,view,pointReady:!!s.candidatePoint,pointPhase:s.pointPhase,canInteract:!!nearby||!!interaction?.mounted,
+    mobileControls?.update({active,suspended,mode:s.mode,view,continuous,sideTrack,swimming:s.mode==='walk'&&s.waterMode!=='dry',pointReady:!!s.candidatePoint,pointPhase:s.pointPhase,canInteract:!!nearby||!!interaction?.mounted,
       interactionLabel:nearby?`${nearby.item.mode==='spider'?'穿上':'使用'}${nearby.item.label}`:s.mode==='spider'?'脱下战衣':s.mode==='boat'?'靠岸下船':'落地 / 停稳下车'});
     if(mobileControls?.enabled){
-      const touchHelp={walk:'左侧任意空白处拖动移动 · 右侧拖动视角',scooter:'摇杆骑行 · 按住刹车后下车',roadster:'摇杆驾驶 · 按住喷气飞起，松开下落',helicopter:'摇杆移动 · 按住升降 · 落地后下机',hoverboard:'摇杆移动 · 按住升降 · 落地后退出',boat:'摇杆航行 · 刹车停稳，靠岸下船',spider:'按住「摆荡」挂丝 · 松开后重按换点\n「定点弹射」锁定屋沿，再点「跳跃」弹出'};
+      const touchHelp={walk:'左侧轻推走，推远跑 · 右侧环视 · 奔跑时跳跃可前跃',scooter:'摇杆骑行 · 按住刹车后下车',roadster:'摇杆驾驶 · 按住喷气飞起，松开下落',helicopter:'摇杆移动 · 按住升降 · 落地后下机',hoverboard:'摇杆移动 · 按住升降 · 落地后退出',boat:'摇杆航行 · 刹车停稳，靠岸下船',spider:'按住「摆荡」挂丝 · 松开后重按换点\n「定点弹射」锁定屋沿，再点「跳跃」弹出'};
       helpText=touchHelp[s.mode];
       if(spider){const target=$('web-target-label');if(target)target.textContent=target.textContent.replaceAll('按 E / 左键挂丝','按住「摆荡」').replaceAll('空格','「跳跃」').replaceAll('WASD','摇杆').replaceAll('E 接丝','按住「摆荡」').replaceAll('松开 X','松开「俯冲」').replaceAll('松开 T','松开「空中特技」');}
     }
     renderControlHints($('player-help'),helpText,{document,keycaps:!mobileControls?.enabled});
     const summary=mobileControls?.enabled
-      ?(s.mode==='walk'?'左侧移动 · 右侧环视':helpText.split('\n')[0])
+      ?(s.mode==='walk'&&s.waterMode==='dry'?'轻推走，推远跑 · 右侧环视':helpText.split('\n')[0])
       :s.mode==='spider'?'空格起跳 · E 挂丝 · 松手荡出':basics[s.mode].split('\n')[0];
-    updateElement('player-guide-summary',{textContent:summary});
+    updateElement('player-guide-summary',{textContent:sideTrack?(mobileControls?.enabled?'侧面跟拍 · 再点跟拍退出':'侧面跟拍 · R 退出 · H 净屏'):summary});
     updateElement('player-view-toggle',{textContent:view==='first'?'第三人称':'第一人称',disabled:!active||inputBlocked()});
     $('player-view-toggle')?.setAttribute('aria-label',`切换到${view==='first'?'第三':'第一'}人称视角`);
     updateElement('web-point-label',{textContent:mobileControls?.enabled?'定点':'G'});
@@ -294,7 +364,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     const spawn=motion.reset(0,mode);
     return {ok:spawn.mode===mode&&!spawn.blockedReason,reason:spawn.blockedReason};
   }
-  function enter(mode){
+  function enter(mode,transfer=false){
     if(suspended)return {ok:false,reason:'活动已暂停'};
     if(mode==='spider'&&!spiderPrepared)return waitForSpider(()=>enter(mode),'mode:spider');
     if(mode==='spider'&&!ensureSpider())return {ok:false,reason:'战衣暂未准备成功'};
@@ -310,11 +380,20 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     }
     const result=motion.setMode(mode);
     if(result?.ok===false){notify(result.reason);return;}
-    clearInput();active=true;suitView=false;controls.enabled=false;recenter();
+    wake.reset();updateElement('motion-readout',{hidden:true});
+    continuous=transfer&&active;
+    if(continuous){
+      // Carry direction through a mount. Never carry an action (e.g. a
+      // held brake becoming a jump, or a jet becoming a web press).
+      for(const key of keys)if(!movingKeys.has(key))keys.delete(key);
+      held.clear();mobileHeld.clear();pulses.clear();liftTarget=null;cruise=false;landing=false;
+      releaseLookContact();webAudio.setActive(false);transferCamera();if(mode==='spider')sideTrack=false;
+    }else{clearInput();recenter();}
+    active=true;suitView=false;controls.enabled=false;
     canvas.focus({preventScroll:true});$('player-hud').hidden=false;
-    $('viewport').classList.add('playing');document.body.classList.toggle('campus-playing',!!interaction);$('viewport').classList.toggle('spider-playing',mode==='spider');$('viewport').classList.toggle('drive-playing',mode==='roadster'||mode==='hoverboard');setImmersive(immersive);models.group.visible=view==='third'||motion.state.mode==='spider';
+    $('viewport').classList.add('playing');document.body.classList.toggle('campus-playing',!!interaction);$('viewport').classList.toggle('spider-playing',mode==='spider');$('viewport').classList.toggle('drive-playing',mode==='roadster'||mode==='hoverboard');setImmersive(immersive,!continuous);models.group.visible=view==='third'||motion.state.mode==='spider';
     camera.near=view==='first'?.06:.12;camera.updateProjectionMatrix();
-    models.update({...motion.state,view},0);cameraFrame(0,true);updateUI();invalidate();onModeChange(motion.state.mode);
+    models.update({...motion.state,view},0);cameraFrame(0,true);updateUI();continuous=false;invalidate();onModeChange(motion.state.mode);
   }
   function enterAt(pose){
     if(suspended)return {ok:false,reason:'活动已暂停'};
@@ -327,6 +406,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   function exit(){
     spiderRequest=null;preferencesUI?.close();
     if(!active)return;
+    wake.reset();setCleanView(false);handoff=null;
     active=false;surfboards.root.visible=false;pointerLock.release();suitView=false;clearInput();setImmersive(immersive);motion.suspend?.();motion.state.speed=0;models.group.visible=false;
     controls.enabled=true;camera.near=savedNear;camera.fov=savedFov;camera.updateProjectionMatrix();
     // Clear OrbitControls' residual damping from before entering the player.
@@ -342,14 +422,16 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     if(code==='Space'&&e.target?.closest?.('button'))return;
     e.preventDefault();
     if(suitView&&!['Escape','KeyV','KeyC'].includes(code))stopSuitView();
-    if(code==='Escape'){if(e.repeat)return;if(pointerLock.locked||pointerLock.pending){pointerLock.release();return;}if(performance.now()<escapeReleaseUntil)return;exit();return;}
+    if(code==='Escape'){if(e.repeat)return;if(cleanView&&!pointerLock.locked){setCleanView(false);return;}if(pointerLock.locked||pointerLock.pending){pointerLock.release();return;}if(performance.now()<escapeReleaseUntil)return;exit();return;}
+    if(code==='KeyR'){if(!e.repeat)toggleTracking();return;}
+    if(code==='KeyH'&&!mobileControls?.enabled){if(!e.repeat)setCleanView(!cleanView);return;}
     if(code==='KeyL'){if(!e.repeat)togglePointerLock();return;}
     if(code==='KeyV'){if(!e.repeat)setView(view==='third'?'first':'third');return;}
     if(code==='KeyG'&&motion.state.mode==='walk'&&motion.state.waterMode!=='dry'){if(!e.repeat)catchWave();return;}
     if(code==='KeyG'&&motion.state.mode==='spider'){if(!e.repeat){pulses.set('point',.12);}return;}
     if(code==='KeyF'){if(!e.repeat){if((interaction||motion.state.waterMode!=='dry')&&(motion.state.mode!=='spider'||motion.state.grounded)){interact();updateUI();}else if(motion.state.mode==='spider'){pulses.set('zip',.12);}else toggleFlight();}return;}
     if(code==='KeyC'&&!(motion.state.mode==='walk'&&motion.state.waterMode!=='dry')){recenter(false,true);return;}
-    if(code==='Space'){cruise=false;liftTarget=null;landing=false;if(motion.state.mode==='spider'){if(!e.repeat)queueJump();return;}}
+    if(code==='Space'){cruise=false;liftTarget=null;landing=false;if(motion.state.mode==='spider'||motion.state.mode==='walk'&&motion.state.waterMode==='dry'){if(!e.repeat)queueJump();return;}}
     if(code==='KeyQ'||code==='KeyE'){
       liftTarget=null;landing=false;
       if(code==='KeyQ'&&motion.state.mode==='roadster'){
@@ -437,6 +519,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   on($('player-view-toggle'),'click',()=>setView(view==='first'?'third':'first'));
   on($('look-sensitivity'),'input',e=>{const value=Number(e.target.value);if(Number.isFinite(value))preferences.set({sensitivity:value});});
   document.querySelectorAll('[data-player-mode]').forEach(b=>on(b,'click',()=>enter(b.dataset.playerMode)));
+  on($('player-track-toggle'),'click',toggleTracking);
   on($('transport-interact'),'click',()=>{if(active){interact();canvas.focus({preventScroll:true});updateUI();}});
   on($('resume-exploration'),'click',()=>enter(motion.state.mode));
   document.querySelectorAll('[data-player-camera]').forEach(b=>on(b,'click',()=>setView(b.dataset.playerCamera)));
@@ -490,7 +573,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   function setSuspended(value){
     const next=!!value;if(next===suspended)return;
     suspended=next;
-    if(suspended)preferencesUI?.close();
+    if(suspended){preferencesUI?.close();setCleanView(false);wake.reset();}
     // Keep the exact physical pose/velocity while paused. Internal action
     // buffers are discarded on resume, before the next physics step.
     clearInput();suppressJetKeyboardClick=false;
@@ -501,11 +584,11 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     if(!active||disposed||suspended)return false;
     if(inputBlocked()){clearInput();pointerLock.release();return false;}
     lookHold=Math.max(0,lookHold-dt);
-    if(suitView){webAudio.setActive(false);models.update({...motion.state,view:'third',inspection:true,speed:0,vx:0,vz:0,verticalSpeed:0,pitch:0,lean:0,grounded:true,anchor:null,traversalPhase:'ground',landingImpact:0,releaseTime:10,zipActive:false,zipAnchors:[],zipStrength:0,diving:false,diveBlend:0,pointPhase:'idle',pointTarget:null,pointProgress:0,trickActive:false,trickPhase:'idle',trickBlend:0,trickRotation:{x:0,y:0,z:0}},dt);cameraFrame(dt);return true;}
+    if(suitView){wake.reset();webAudio.setActive(false);models.update({...motion.state,view:'third',inspection:true,speed:0,vx:0,vz:0,verticalSpeed:0,pitch:0,lean:0,grounded:true,anchor:null,traversalPhase:'ground',landingImpact:0,releaseTime:10,zipActive:false,zipAnchors:[],zipStrength:0,diving:false,diveBlend:0,pointPhase:'idle',pointTarget:null,pointProgress:0,trickActive:false,trickPhase:'idle',trickBlend:0,trickRotation:{x:0,y:0,z:0}},dt);cameraFrame(dt);return true;}
     const pressed=(key,...code)=>held.has(key)||mobileHeld.has(key)||(pulses.get(key)||0)>0||code.some(c=>keys.has(c));
     const spider=motion.state.mode==='spider',walking=motion.state.mode==='walk',board=motion.state.mode==='hoverboard',car=motion.state.mode==='roadster';
     const swimming=walking&&motion.state.waterMode!=='dry';
-    const brake=!spider&&!swimming&&pressed('brake','Space');
+    const brake=!spider&&!swimming&&pressed('brake',walking?'KeyX':'Space');
     const swimVertical=swimming?waterControls.vertical||Number(pressed('up','Space','KeyQ'))-Number(pressed('down','KeyC','KeyE')):0;
     if(brake){cruise=false;liftTarget=null;landing=false;}
     let vertical=spider||brake?0:Number(pressed('up','KeyQ')||car&&pressed('roadster-jet'))-Number(pressed('down','KeyE'));
@@ -527,20 +610,22 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     const moveX=(Math.cos(heading)*sideways-Math.sin(heading)*forward)/length;
     const moveZ=(-Math.sin(heading)*sideways-Math.cos(heading)*forward)/length;
     motion.step(dt,{swimVertical,forward:board&&landing?0:forward,turn:board&&landing?0:-sideways,vertical,lift:car?Math.max(0,vertical):undefined,brake:brake||landing&&!board,
-      altitudeTarget:board&&landing?motion.groundAt(motion.state.x,motion.state.z,0,motion.state.y).height:board&&liftTarget!==null?liftTarget:undefined,fast:pressed('fast','ShiftLeft','ShiftRight'),
+      altitudeTarget:board&&landing?motion.groundAt(motion.state.x,motion.state.z,0,motion.state.y).height:board&&liftTarget!==null?liftTarget:undefined,fast:pressed('fast','ShiftLeft','ShiftRight')||walking&&!swimming&&mobileControls?.sprinting,
       ...(spider||walking?{moveX,moveZ,aimYaw:heading}:{}),
-      swing:spider&&(pressed('swing','KeyE')||held.has('mouse-swing')),jump:spider&&pressed('jump','Space'),zip:spider&&pressed('zip'),dive:spider&&pressed('dive','KeyX'),point:spider&&pressed('point'),trick:spider&&pressed('trick','KeyT'),trickX:sideways,trickY:forward,reel:spider&&pressed('reel','KeyQ')});
+      swing:spider&&(pressed('swing','KeyE')||held.has('mouse-swing')),jump:walking&&!swimming?pulses.has('stride'):spider&&pressed('jump','Space'),zip:spider&&pressed('zip'),dive:spider&&pressed('dive','KeyX'),point:spider&&pressed('point'),trick:spider&&pressed('trick','KeyT'),trickX:sideways,trickY:forward,reel:spider&&pressed('reel','KeyQ')});
+    pulses.delete('stride');
     webAudio.setActive(spider);if(spider)webAudio.tick(motion.state);
     pulses.forEach((v,k)=>{if(v<=dt)pulses.delete(k);else pulses.set(k,v-dt);});
     models.update({...motion.state,view},dt);models.group.visible=view==='third'||motion.state.mode==='spider';cameraFrame(dt);
+    updateMotionDisplay(dt);
     surfboards.update(motion.state);waterControls.update();
     worldTransport?.update(dt,motion.state);
-    uiElapsed+=dt;if(uiElapsed>.15){updateUI();uiElapsed=0;}invalidate();return true;
+    uiElapsed+=dt;if(uiElapsed>(walking&&motion.state.speed>.1?.085:.15)){updateUI();uiElapsed=0;}invalidate();return true;
   }
   function captureActivityPose(){
     if(!active)return null;
-    const fields=['x','y','z','yaw','vx','vz','speed','verticalSpeed','grounded','flightEnabled','pitch','lean','rotorPower','altitudeTarget'];
-    return {mode:motion.state.mode,transport:interaction?.capture(),view,pitch,distance:distance??null,yawOffset,manualPitch,lookHeading:motion.state.mode==='spider'?spiderCamera.heading:vehicleCamera.heading,state:Object.fromEntries(fields.map(k=>[k,motion.state[k]])),camera:{position:camera.position.toArray(),quaternion:camera.quaternion.toArray(),fov:camera.fov}};
+    const fields=['x','y','z','yaw','vx','vz','speed','verticalSpeed','grounded','flightEnabled','pitch','lean','rotorPower','altitudeTarget','strideHeight','stridePower','stridePhase','strideGrip'];
+    return {mode:motion.state.mode,transport:interaction?.capture(),view,sideTrack,pitch,distance:distance??null,yawOffset,manualPitch,lookHeading:motion.state.mode==='spider'?spiderCamera.heading:vehicleCamera.heading,state:Object.fromEntries(fields.map(k=>[k,motion.state[k]])),camera:{position:camera.position.toArray(),quaternion:camera.quaternion.toArray(),fov:camera.fov}};
   }
   function restoreActivityPose(saved){
     if(suspended||!saved||!modeNames[saved.mode]||!['first','third'].includes(saved.view))return false;
@@ -563,7 +648,8 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     if(interaction?.mounted&&saved.mode==='scooter')models.setScooterAppearance(interaction.mounted.item.appearance);
     initialized=true;
     enter(saved.mode);if(!active||motion.state.mode!==saved.mode)return false;
-    view=saved.view;pitch=Number.isFinite(saved.pitch)?Math.max(saved.mode==='walk'||saved.mode==='spider'?minimumLookPitch(saved.mode):-1.4,Math.min(1.4,saved.pitch)):.25;
+    view=saved.view;sideTrack=view==='third'&&saved.mode!=='spider'&&saved.sideTrack===true;
+    pitch=Number.isFinite(saved.pitch)?Math.max(saved.mode==='walk'||saved.mode==='spider'?minimumLookPitch(saved.mode):-1.4,Math.min(1.4,saved.pitch)):.25;
     camera.near=view==='first'?.06:.12;camera.updateProjectionMatrix();
     yawOffset=Number.isFinite(saved.yawOffset)?saved.yawOffset:0;manualPitch=!!saved.manualPitch;distance=Number.isFinite(saved.distance)?Math.max(1,Math.min(100,saved.distance)):undefined;
     const restoredHeading=Number.isFinite(saved.lookHeading)?saved.lookHeading:motion.state.yaw;
@@ -580,13 +666,14 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     onHold:(name,down)=>{if(down){stopSuitView();if(name==='up'&&motion.state.mode==='roadster'&&!armRoadsterJet())return;mobileHeld.add(name);if(['up','down','brake'].includes(name)){liftTarget=null;landing=false;cruise=false;}}else mobileHeld.delete(name);},
     onAction:name=>{
       if(name==='interact'){interact();updateUI();}
+      else if(name==='track')toggleTracking();
       else if(name==='view')setView(view==='third'?'first':'third');
       else if(name==='recenter'){recenter(false,true);updateUI();}
-      else if(name==='jump'&&motion.state.mode==='spider')queueJump();
+      else if(name==='jump'&&['walk','spider'].includes(motion.state.mode))queueJump();
       else if(['zip','point'].includes(name)&&motion.state.mode==='spider')pulses.set(name,.12);
     },
     onReset:()=>{spiderRequest=null;mobileHeld.clear();mobileAxes={forward:0,sideways:0};pulses.clear();if(!suspended)motion.clearActionInputs?.();releaseLookContact();},
-    onChange:()=>{updateUI();invalidate();},
+    onChange:()=>{if(mobileControls?.enabled)setCleanView(false);updateUI();invalidate();},
   });
   preferencesUI=createControlPreferencesUI({document,host:$('player-guide-settings')||$('player-hud'),preferences,canOpen:()=>active&&!disposed&&!suspended,
     onBoundary:()=>{clearInput();pointerLock.release();updateElement('player-look-reticle',{hidden:true});},
@@ -598,5 +685,5 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
     return !disposed&&restoreActivityPose(saved);
   }
   return {get active(){return active;},get suspended(){return suspended;},get walkingPhase(){return models.walkingPhase;},setSoundLevel(value){webAudio.setVolume(value);},releaseInput(){clearInput();pointerLock.release();},state:motion.state,setFloodState(value){worldTransport?.setFloodState(value);motion.campusWater.setFlood(value);if(!active||suspended||!value)surfboards.root.visible=false;waterControls.update();},enter,enterAt,exit,tick,setSuspended,setSkyQrVisible,captureActivityPose,restoreActivityPose,restorePreparedActivityPose,
-    dispose(){exit();disposed=true;waterControls.dispose();surfboards.dispose();preferencesUI.dispose();mobileControls.dispose();pointerLock.dispose();listeners.forEach(remove=>remove());worldTransport?.dispose();models.dispose();webAudio.dispose();disposeReferences();disposeHoverboardReferences();}};
+    dispose(){exit();disposed=true;waterControls.dispose();surfboards.dispose();preferencesUI.dispose();mobileControls.dispose();pointerLock.dispose();listeners.forEach(remove=>remove());worldTransport?.dispose();wake.dispose();models.dispose();webAudio.dispose();disposeReferences();disposeHoverboardReferences();}};
 }

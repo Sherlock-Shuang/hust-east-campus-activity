@@ -1,4 +1,4 @@
-const TOKENS=/WASD|Shift|Esc|空格|中键|左键|\b[WASDQEFGXLVTR]\b/g;
+const TOKENS=/WASD|Shift|Esc|空格|中键|左键|\b[WASDQEFGXLVTRHC]\b/g;
 export function controlHintParts(text){
   return String(text).split('\n').map(line=>{
     const parts=[];let at=0;

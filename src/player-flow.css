@@ -1,0 +1,79 @@
+/* Motion telemetry lives in the existing guide, leaving the road clear. */
+#player-hud .motion-track {
+  height: 2px; overflow: hidden; background: #355e4c20;
+  mask-image: repeating-linear-gradient(105deg, #000 0 9px, transparent 9px 11px);
+  margin: 6px 0 7px;
+}
+#motion-fill {
+  display: block; height: 100%; background: #2c9a83;
+  transform-origin: left; transform: scaleX(0);
+  transition: transform 100ms linear;
+}
+#motion-fill[data-boost=true] { background: linear-gradient(90deg,#30b99c 20%,#97eed4 67%,#ffd283); }
+#motion-readout {
+  margin-right: auto; color: #355e4c; white-space: nowrap;
+  font: 500 10px/1 ui-monospace, monospace;
+}
+#motion-speed { font: italic 700 17px/1 system-ui,sans-serif; font-variant-numeric: tabular-nums; }
+body.transport-layout #player-hud.player-guide #player-mode-label { flex: 0 1 auto; }
+#player-hud #campus-map-toggle { margin-left: auto; }
+body.transport-layout #player-hud.player-guide:not(:has(#player-guide-toggle[aria-expanded=true])) {
+  --guide-ink: #f0fff9;
+  color: var(--guide-ink); border: 1px solid #e1fff338; border-radius: 15px;
+  background: linear-gradient(125deg,#102e2bdb,#102825a6);
+  box-shadow: inset 0 1px #effff814, 0 5px 20px #0a271f18;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+#player-hud:not(:has(#player-guide-toggle[aria-expanded=true])) .motion-track { background: #ddffff31; }
+#player-hud:not(:has(#player-guide-toggle[aria-expanded=true])) #motion-fill:not([data-boost=true]) { background: #86dbc0; }
+#player-hud:not(:has(#player-guide-toggle[aria-expanded=true])) #motion-readout { color:#aaf1db; }
+body #player-hud.player-guide:not(:has(#player-guide-toggle[aria-expanded=true])) :is(#player-guide-summary,#player-guide-toggle,#player-mouse-status) { color:#ddece7; }
+body #player-hud.player-guide:not(:has(#player-guide-toggle[aria-expanded=true])) :is(#campus-map-toggle,#player-view-toggle,#player-mouse-toggle) {
+  background:#edfff510; border:1px solid #edfff526; border-radius:8px; color:#effff8;
+}
+body #player-hud.player-guide:not(:has(#player-guide-toggle[aria-expanded=true])) :is(#player-mouse-toggle[aria-pressed=false],#campus-map-toggle:hover,#player-view-toggle:hover) {
+  color:#153d35; background:#aff2da; border-color: transparent;
+}
+#transport-interact.world-interaction {
+  border:1px solid #d4fff471; border-radius:15px; background:#0e292acf;
+  padding:7px 16px 7px 8px; font-weight:600; letter-spacing:.04em;
+  box-shadow:0 6px 22px #0c242635; animation:pickup-appear .16s ease-out;
+}
+#transport-interact.world-interaction kbd {
+  background:#aef7db; border:0; color:#103328; text-shadow:none;
+  font:bold 16px/1 system-ui;
+}
+@keyframes pickup-appear { from { opacity:0; transform:translate(-50%,5px); } }
+#mobile-controls[data-mode=walk] .mobile-actions > [data-mobile-action=jump] {
+  width:64px; height:64px; background:#113c38ae; border:1px solid #d8fff8c9;
+  box-shadow:inset 0 0 0 4px #aef3df22; color:#eafff6; font-weight:600;
+}
+#mobile-controls[data-mode=walk] .mobile-actions > [data-mobile-hold=fast] { margin-bottom:8px; }
+#mobile-controls[data-mode=walk] .mobile-actions > button.is-pressed { color:#12342e; background:#abf1d9; }
+body.touch-controls #player-hud #motion-readout { display:none; }
+body.touch-controls #player-hud .motion-track { margin:1px 0; }
+/* Recording only removes local play controls. Announcements, pause, access
+   prompts, errors and dialogs remain live. Escape or H restores everything. */
+body.campus-clean-view:not(.touch-controls) :is(#player-hud,#player-look-reticle,#campus-music,.audience-phase,.audience-badge,
+  .live-connection,.exploration-guide,.campus-location,.campus-bearing,#web-target-status,#web-aim,#web-point-aim,
+  .runtime-diagnostics,#transport-interact,.live-marker-labels,.live-map-label,.campus-atmosphere-choice) { display:none !important; }
+@media (prefers-reduced-motion: reduce) {
+  #motion-fill { transition:none; }
+  #transport-interact.world-interaction { animation:none; }
+}
+body #player-hud.player-guide #player-track-toggle {
+  background:transparent; color:var(--guide-ink); border:1px solid #d7f3eb45; border-radius:8px;
+}
+body #player-hud.player-guide #player-track-toggle[aria-pressed=true],
+#mobile-controls [data-mobile-action=track][aria-pressed=true] {
+  background:#f7d99c; color:#273c36; border-color:transparent;
+}
+body.touch-controls #player-track-toggle { display:none; }
+body #player-hud #player-mode-label { white-space:nowrap; }
+body:not(.touch-controls) #player-hud:is([data-mode=roadster],[data-mode=spider]) { width:342px; }
+#player-hud .player-guide-actions { flex-wrap:wrap; }
+#mobile-joystick[data-sprinting=true] {
+  border-color:#a4efd7;
+  box-shadow:inset 0 0 0 4px #a4efd737,0 0 16px #a4efd735;
+}
+#mobile-joystick[data-sprinting=true] #mobile-stick { background:#aaeedbba; }

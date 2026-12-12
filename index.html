@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
     <meta name="theme-color" content="#e9eeeb" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23133330'/%3E%3Cpath d='M5 23L15 9H20L10 23Z' fill='%238cebd0'/%3E%3Cpath d='M13 23L23 9H27L17 23Z' fill='%23ffd183'/%3E%3C/svg%3E" />
     <link rel="preload" as="image" href="/images/entry-cover/east-campus-sunset-v1.webp" fetchpriority="high" />
     <link rel="preload" as="font" href="/fonts/entry-brush-v2.woff2" type="font/woff2" crossorigin />
     <link rel="preload" as="font" href="/fonts/entry-brush-flow-v1.woff2" type="font/woff2" crossorigin />
@@ -155,13 +156,16 @@
       <section id="player-hud" class="player-guide" aria-label="操作提示" hidden>
         <div class="player-guide-heading">
           <span id="player-mode-label"></span>
+          <span id="motion-readout" hidden aria-hidden="true"><b id="motion-speed"></b> km/h</span>
           <button id="campus-map-toggle" type="button" aria-haspopup="dialog" aria-label="打开校园地图（M）">地图</button>
           <button id="player-guide-toggle" type="button" aria-expanded="false" aria-controls="player-guide-detail">操作指引</button>
         </div>
+        <div class="motion-track" aria-hidden="true"><i id="motion-fill"></i></div>
         <p id="player-guide-summary"></p>
         <div class="player-guide-actions">
           <button id="player-mouse-toggle" type="button" aria-pressed="false" aria-describedby="player-mouse-status">锁定鼠标</button>
           <button id="player-view-toggle" type="button">第一人称</button>
+          <button id="player-track-toggle" type="button" title="切换侧面跟拍（R）" aria-pressed="false">侧跟拍</button>
         </div>
         <p id="player-mouse-status" role="status" aria-live="polite" hidden></p>
         <div id="player-guide-detail" hidden>
@@ -178,6 +182,7 @@
         <nav class="mobile-toolbar" aria-label="视角与显示">
           <button type="button" data-mobile-action="view" aria-label="切换第一或第三人称视角">视角</button>
           <button type="button" data-mobile-action="recenter" aria-label="镜头回到角色前方">回正</button>
+          <button type="button" data-mobile-action="track" data-mobile-modes="walk scooter roadster helicopter hoverboard boat" aria-pressed="false" aria-label="切换侧面跟拍">跟拍</button>
           <button type="button" data-mobile-action="fullscreen" aria-label="进入全屏">全屏</button>
           <button type="button" data-mobile-action="more" data-mobile-modes="spider" aria-label="更多蜘蛛侠动作" aria-controls="mobile-extra-actions" aria-expanded="false">更多</button>
         </nav>
@@ -200,7 +205,7 @@
           <button type="button" data-mobile-hold="up" data-mobile-modes="roadster helicopter hoverboard" aria-label="按住升高或喷气">上升</button>
           <button type="button" data-mobile-hold="down" data-mobile-modes="helicopter hoverboard" aria-label="按住下降">下降</button>
           <button type="button" class="mobile-point" data-mobile-action="point" data-mobile-modes="spider" aria-label="定点弹射，对应电脑 G 键"><span>定点弹射</span><small id="mobile-point-hint">瞄准屋沿</small></button>
-          <button type="button" data-mobile-action="jump" data-mobile-modes="spider" aria-label="跳跃或起跳">跳跃</button>
+          <button type="button" data-mobile-action="jump" data-mobile-modes="walk spider" aria-label="跳跃或起跳">跳跃</button>
           <button type="button" data-mobile-action="zip" data-mobile-modes="spider" aria-label="蛛丝前冲">前冲</button>
           <button type="button" class="mobile-swing" data-mobile-hold="swing" data-mobile-modes="spider" aria-label="按住发射蛛丝并摆荡，松开释放">摆荡<span>按住</span></button>
           <button type="button" class="mobile-interact" data-mobile-action="interact" aria-label="使用附近载具或下车"><span class="mobile-interact-icon" aria-hidden="true">↗</span><span id="mobile-interact-label">附近载具</span></button>

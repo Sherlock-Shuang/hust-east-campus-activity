@@ -15,7 +15,7 @@ export function createMobileControls({document,window,movementSurface,canUse=()=
   const listen=(target,type,handler,options)=>{if(!target?.addEventListener)return;target.addEventListener(type,handler,options);listeners.push(()=>target.removeEventListener(type,handler,options));};
   const visible=()=>enabled&&state.active&&!state.suspended&&!document.hidden;
   const usable=()=>!disposed&&visible()&&canUse();
-  const allowed=button=>{const modes=button?.dataset?.mobileModes;return (!modes||modes.split(/[\s,]+/).includes(state.mode))&&(!button?.dataset?.mobileExtra||more);};
+  const allowed=button=>{const modes=button?.dataset?.mobileModes;if(button?.dataset?.mobileAction==='jump'&&state.swimming)return false;return (!modes||modes.split(/[\s,]+/).includes(state.mode))&&(!button?.dataset?.mobileExtra||more);};
   const isLandscape=()=>landscape?landscape.matches:(window?.innerWidth??1)>=(window?.innerHeight??0);
   const prevent=e=>{e.preventDefault?.();e.stopPropagation?.();};
   let stickScale=1;
@@ -38,17 +38,18 @@ export function createMobileControls({document,window,movementSurface,canUse=()=
   }
   function releasePointer(id){
     if(look?.id===id){look=null;releaseCapture(movementSurface,id);}
-    if(joy?.id===id){const old=joy;joy=null;pressed(joystick,false);if(joystick){joystick.style.left='';joystick.style.top='';}if(stick)stick.style.transform='translate(0px, 0px)';setAxes({forward:0,sideways:0});releaseCapture(joystick,old.id);}
+    if(joy?.id===id){const old=joy;joy=null;if(joystick)joystick.dataset.sprinting='false';pressed(joystick,false);if(joystick){joystick.style.left='';joystick.style.top='';}if(stick)stick.style.transform='translate(0px, 0px)';setAxes({forward:0,sideways:0});releaseCapture(joystick,old.id);}
     const owned=pointers.get(id);if(!owned)return;
     pointers.delete(id);if(owned.hold)setHold(owned.hold,id,false);pressed(owned.button,false);releaseCapture(owned.button,id);
   }
-  function reset(){
+  function reset(keepStick=false){
     if(disposed||resetting)return;resetting=true;
     if(look)releasePointer(look.id);
-    if(joy)releasePointer(joy.id);
+    if(joy&&keepStick!==true)releasePointer(joy.id);
     for(const id of Array.from(pointers.keys()))releasePointer(id);
     for(const [button,owner]of keyboardOwners){setHold(button.dataset.mobileHold,owner,false);pressed(button,false);}keyboardOwners.clear();
-    setAxes({forward:0,sideways:0});onReset();resetting=false;
+    if(keepStick!==true)setAxes({forward:0,sideways:0});
+    onReset();if(keepStick===true&&joy)onAxes({...axes});resetting=false;
   }
   function render(){
     document?.body?.classList?.toggle('touch-controls',enabled);
@@ -63,6 +64,7 @@ export function createMobileControls({document,window,movementSurface,canUse=()=
         const label=$('mobile-interact-label');if(label)label.textContent=state.interactionLabel||'使用';
         button.setAttribute?.('aria-label',state.interactionLabel||'使用附近载具');
       }
+      if(button.dataset.mobileAction==='track')button.setAttribute('aria-pressed',String(!!state.sideTrack));
       if(button.dataset.mobileAction==='more')button.setAttribute?.('aria-expanded',String(more));
       if(button.dataset.mobileAction==='point'){
         const busy=['approach','perch'].includes(state.pointPhase);
@@ -91,6 +93,11 @@ export function createMobileControls({document,window,movementSurface,canUse=()=
     if(!usable()){reset();return;}prevent(e);
     const dx=e.clientX-joy.x,dy=e.clientY-joy.y,d=Math.hypot(dx,dy),scale=d>joy.radius?joy.radius/d:1;
     if(stick)stick.style.transform=`translate(${(dx*scale).toFixed(2)}px, ${(dy*scale).toFixed(2)}px)`;
+    // Beyond the circular stick a separate outer zone frees the right
+    // thumb for jumping or looking. Hysteresis prevents speed chatter.
+    const sprinting=state.mode==='walk'&&!state.swimming&&d>joy.radius*(joy.sprinting?1.25:1.58);
+    if(joy.sprinting!==sprinting)joystick.dataset.sprinting=String(sprinting);
+    joy.sprinting=sprinting;
     const magnitude=Math.min(1,d/joy.radius),strength=magnitude<.12?0:(magnitude-.12)/.88;
     setAxes({forward:d?-dy/d*strength:0,sideways:d?dx/d*strength:0});
   }
@@ -211,11 +218,15 @@ export function createMobileControls({document,window,movementSurface,canUse=()=
   listen(coarse,'change',e=>{if(e.matches)enable();});listen(landscape,'change',rotate);
   function update(next){
     if(disposed)return;
+    if(Object.keys(next).every(k=>state[k]===next[k]))return;
     const previous=state;state={...state,...next};
-    if(previous.active!==state.active||previous.suspended!==state.suspended||previous.mode!==state.mode){more=false;reset();}
+    if(previous.active!==state.active||previous.suspended!==state.suspended||previous.mode!==state.mode){
+      if(joy){joy.sprinting=false;joystick.dataset.sprinting='false';}
+      more=false;reset(state.continuous===true&&previous.active&&state.active&&!state.suspended&&!previous.suspended);
+    }
     if(!state.canInteract)for(const [id,p]of pointers)if(p.button.dataset.mobileAction==='interact')releasePointer(id);
     render();
   }
   setJoystickScale(joystickScale);render();
-  return {update,reset,setJoystickScale,get enabled(){return enabled;},get looking(){return !!look;},get axes(){return {...axes};},dispose(){if(disposed)return;reset();disposed=true;listeners.forEach(remove=>remove());if(root)root.hidden=true;if(orientationHint)orientationHint.hidden=true;document?.body?.classList?.remove('touch-controls');}};
+  return {update,reset,setJoystickScale,get enabled(){return enabled;},get looking(){return !!look;},get sprinting(){return !!joy?.sprinting&&state.mode==='walk'&&!state.swimming;},get axes(){return {...axes};},dispose(){if(disposed)return;reset();disposed=true;listeners.forEach(remove=>remove());if(root)root.hidden=true;if(orientationHint)orientationHint.hidden=true;document?.body?.classList?.remove('touch-controls');}};
 }

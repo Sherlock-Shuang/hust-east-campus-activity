@@ -1533,3 +1533,38 @@ test('field of view slider affects the actual camera and restores the default wi
   f.el('player-hud').querySelector('[aria-label="调整操作偏好"]').emit('click');field.value='0';field.emit('input');dialog.close();dialog.emit('close');f.tick(.2);
   assert.equal(f.camera.fov,base);
 });
+
+test('on-foot jump, clean capture, side tracking and a paused midair return share the real input path',t=>{
+  const f=fixture(t,{buildings:false,legacyControls:false});
+  f.experience.enter('walk');f.tick(.5);f.key('KeyW');f.key('ShiftLeft');f.tick(.65);
+  const x=f.experience.state.x;f.key('KeyR');f.tick(1.5);
+  assert.ok(Math.abs(f.experience.state.x-x)<.0001&&Math.abs(f.camera.position.x-x)>3);
+  f.key('KeyH');assert.ok(f.doc.body.classList.contains('campus-clean-view'));
+  f.key('Space');f.tick(.22);assert.ok(!f.experience.state.grounded&&f.experience.state.speed>6);
+  const saved=f.experience.captureActivityPose();f.experience.setSuspended(true);f.tick(2);
+  assert.equal(f.experience.state.y,saved.state.y);assert.ok(!f.doc.body.classList.contains('campus-clean-view'));
+  f.experience.setSuspended(false);assert.ok(f.experience.restoreActivityPose(saved));
+  assert.ok(f.experience.captureActivityPose().sideTrack);
+  f.tick(1);assert.ok(f.experience.state.grounded);
+  f.key('KeyC');f.tick(2);assert.ok(!f.experience.captureActivityPose().sideTrack);
+});
+
+test('boarding carries W and the rendered view but never turns a held action into another action',t=>{
+  const source=inventory('scooter'),f=fixture(t,{buildings:false,transportSources:[source],legacyControls:false});
+  f.experience.enter('walk');f.tick(.2);f.key('KeyW');f.tick(.2);
+  const eye=f.camera.position.clone(),angle=f.camera.quaternion.clone();
+  f.key('KeyF');assert.equal(f.experience.state.mode,'scooter');
+  assert.ok(eye.distanceTo(f.camera.position)<.001&&angle.angleTo(f.camera.quaternion)<.001);
+  f.tick(.55);assert.ok(f.experience.state.speed>1);
+  f.key('KeyW','keyup');f.key('Space');f.tick(.5);f.key('KeyF','keyup');f.key('KeyF');f.tick(.4);
+  assert.equal(f.experience.state.mode,'walk');assert.ok(f.experience.state.grounded);
+});
+
+test('real mobile walk jump accepts an independent thumb while moving and survives a lift of the action finger',t=>{
+  const f=fixture(t,{buildings:false,legacyControls:false,coarsePointer:true});
+  f.experience.enter('walk');f.tick(.3);pushJoystick(f,10);f.tick(.5);
+  const jump=f.mobileAction('jump');assert.equal(jump.hidden,false);
+  touch(jump,'pointerdown',11);touch(f.win,'pointerup',11);f.tick(.2);
+  assert.ok(!f.experience.state.grounded&&f.experience.state.speed>2);touch(f.win,'pointerup',10);
+  f.tick(1);assert.ok(f.experience.state.grounded&&f.experience.state.speed===0);
+});

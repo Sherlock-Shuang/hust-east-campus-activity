@@ -45,13 +45,20 @@ test('large footprints and edge touching are retained without unbounded cell con
   assert.deepEqual(index.querySegment({x:-2,z:-2},{x:32,z:32},0,mapped),mapped);
 });
 
-test('non-walking modes and camera traces retain pre-index behavior, including long frames and held casts',()=>{
+test('legacy controls and camera traces are stable, including long frames and held casts',()=>{
   const baseline=JSON.parse(readFileSync(new URL('./fixtures/building-spatial-baseline.json',import.meta.url),'utf8'));
   const world=spatialWorld(),motion=motionReplay(createPlayerMotion,world);
-  // Walking deliberately changes release braking and wall sliding. Compare
-  // its actual current behavior with a full scan below instead of replacing a
-  // legacy digest with another opaque snapshot. Keep every other mode locked.
-  for(const mode of Object.keys(motion).filter(mode=>mode!=='walk'))assert.equal(digest(motion[mode].map(({waterMode,waterY,surfRemaining,surfWindowRemaining,...legacy})=>legacy)),baseline.motion[mode],`${mode} deterministic fixed-step behavior unchanged`);
+  // Updated control curves deliberately change scooter/helicopter travel.
+  // Compare those two to their reviewed boost traces, preserving the original
+  // reference for the other modes. All six still face the full-scan test below.
+  const boostTraces={
+    scooter:'e38f54392bdf09f9d1dbe002d1c404eeda310f48fa293186cf478961550ae5fa',
+    helicopter:'0d934fcb0488ae8a81daa7de83e4d7b5acdcb38e9045cf1e1d9821a5c0b3ae73',
+  };
+  for(const mode of Object.keys(motion).filter(mode=>mode!=='walk')){
+    const trace=motion[mode].map(({strideHeight,stridePower,stridePhase,strideLanding,strideGrip,waterMode,waterY,surfRemaining,surfWindowRemaining,...legacy})=>legacy);
+    assert.equal(digest(trace),boostTraces[mode]??baseline.motion[mode],mode+' fixed-step replay');
+  }
   assert.equal(digest(cameraReplay(calculatePlayerCamera,constrainPlayerCamera,world)),baseline.camera,'camera clipping including inner courts/overhead structures unchanged');
 });
 

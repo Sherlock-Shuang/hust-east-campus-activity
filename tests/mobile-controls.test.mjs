@@ -223,3 +223,16 @@ test('rotating into landscape clears old fingers and new landscape contacts move
   assert.equal(f.controls.axes.forward,1);assert.deepEqual(f.events.look.at(-1),[50,-10]);
   f.win.emit('pointerup',{pointerId:3});assert.equal(f.controls.looking,true);f.controls.dispose();
 });
+
+test('outer stick sprint has hysteresis and retains directional ownership only for an explicit transfer',()=>{
+  const f=fixture();f.controls.update({mode:'walk'});down(f.joy,10);
+  const drag=d=>f.win.emit('pointermove',{pointerId:10,clientX:60,clientY:60-d});
+  drag(42);assert.equal(f.controls.sprinting,false);
+  drag(75);assert.equal(f.controls.sprinting,true);
+  drag(62);assert.equal(f.controls.sprinting,true);
+  drag(40);assert.equal(f.controls.sprinting,false);
+  drag(80);f.controls.update({mode:'scooter',continuous:true});
+  assert.equal(f.controls.axes.forward,1);assert.equal(f.controls.sprinting,false);
+  f.win.emit('pointerup',{pointerId:10});assert.equal(f.controls.axes.forward,0);
+  f.controls.dispose();
+});

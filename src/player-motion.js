@@ -108,12 +108,55 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
   let boardAcceleration=0,boardYawRate=0,boardLastVertical=0,boardTargeted=false;
   const state={mode:'walk',x:0,y:BASE_Y,z:0,yaw:0,speed:0,vx:0,vz:0,steeringAngle:0,lean:0,pitch:0,distance:0,grounded:true,rotorPower:0,flightEnabled:false,jetPower:0,forwardJetPower:0,blockedReason:'',progress:0,verticalSpeed:0,elapsed:0,braking:false,acceleration:0,yawRate:0,altitudeTarget:null,flightPhase:'ground'};
   function resetRoadsterControls(){roadsterAcceleration=0;roadsterYawRate=0;state.acceleration=0;state.yawRate=0;state.forwardJetPower=0;state.altitudeTarget=null;state.flightPhase=state.mode==='roadster'?(state.grounded?(state.flightEnabled?'armed':'ground'):'coasting'):'ground';}
-  function resetGroundControls(){groundAcceleration=0;walkYawRate=0;state.vx=0;state.vz=0;}
+  // Keep the last legal support separate from the airborne foot height.
+  // A leap must not silently promote the underside of a bridge to a new floor.
+  let jumpBuffer=0, jumpHeld=false, jumpDelay=0;
+  function resetLeap(){
+    jumpBuffer=0;jumpDelay=0;jumpHeld=false;
+    state.strideHeight=0;state.stridePower=0;state.strideLanding=0;state.strideGrip=0;
+  }
+  function resetGroundControls(){groundAcceleration=0;walkYawRate=0;state.vx=0;state.vz=0;state.stridePhase=0;resetLeap();}
+  function startStride(input){
+    jumpDelay=Math.max(0,jumpDelay-STEP);
+    state.strideLanding=Math.max(0,state.strideLanding-STEP*4.6);
+    if(jumpBuffer>0&&state.grounded&&jumpDelay===0&&!input.brake){
+      jumpBuffer=0;
+      const push=Math.min(1,Math.hypot(input.moveX||0,input.moveZ||0));
+      state.stridePower=input.fast?push:0;
+      verticalSpeed=5.1+state.stridePower*.65;
+      state.grounded=false;
+    }
+    jumpBuffer=Math.max(0,jumpBuffer-STEP);
+  }
+  function finishStride(oldFootY){
+    const floor=state.y;
+    verticalSpeed-=17.5*STEP;
+    let height=oldFootY+verticalSpeed*STEP;
+    if(height>floor){
+      const radius=.26,head=2;
+      const limit=solid=>{
+        if(solid.minHeight>=floor+head-EPS&&height+head>solid.minHeight&&overlapsPolygon(state,radius,solid)){
+          height=Math.max(floor,solid.minHeight-head-.005);
+          verticalSpeed=Math.min(0,verticalSpeed);
+        }
+      };
+      for(const b of buildingIndex.queryPoint(state.x,state.z,radius))limit(b);
+      for(const b of indexedIn(barrierCells,state.x-radius,state.z-radius,state.x+radius,state.z+radius))limit(b);
+    }
+    state.strideHeight=Math.max(0,height-floor);
+    state.grounded=state.strideHeight<EPS;
+    if(state.grounded){
+      state.strideLanding=clamp(-verticalSpeed/5,0,1);
+      jumpDelay=.075;verticalSpeed=0;state.stridePower=0;state.strideHeight=0;
+    }
+    state.y=floor+state.strideHeight;state.verticalSpeed=verticalSpeed;
+  }
   function worldWalk(input,brake){
     // Keep velocity on the captured activity state: returning from a work,
     // restoring a saved walk or placing a new actor must never revive a hidden
     // velocity from the previously active pose.
-    const magnitude=Math.hypot(input.moveX,input.moveZ),normalizer=Math.max(1,magnitude),speed=input.fast?5.2:3.2;
+    const magnitude=Math.hypot(input.moveX,input.moveZ),normalizer=Math.max(1,magnitude);
+    const speed=(input.fast?5.2:3.2)+state.stridePower*2.6;
     const targetX=brake?0:input.moveX/normalizer*speed,targetZ=brake?0:input.moveZ/normalizer*speed;
     const dx=targetX-state.vx,dz=targetZ-state.vz,error=Math.hypot(dx,dz),before=Math.hypot(state.vx,state.vz);
     // Ease the actual world velocity, not the avatar's heading. Reversing or
@@ -121,19 +164,22 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     const stopping=brake||magnitude<1e-5;
     if(error<(stopping?.02:.001)){state.vx=targetX;state.vz=targetZ;groundAcceleration=0;}
     else{
-      const slowing=targetX*state.vx+targetZ*state.vz<0||Math.hypot(targetX,targetZ)<before;
-      // Releasing a key/stick is a deliberate stop. A separate, still bounded
-      // braking response avoids the long exponential drift of cruise easing;
-      // small analogue input remains proportional and is never snapped away.
-      groundAcceleration=approach(Math.max(0,groundAcceleration),stopping?18:slowing?15:11,STEP*(stopping?120:60));
-      const change=Math.min(error,error*(1-Math.exp(-(stopping?24:14)*STEP)),groundAcceleration*STEP);
+      // Extra grip is proportional to the turn angle. A thumbstick correction
+      // does not get the same impulse as a deliberate full reversal.
+      const wanted=Math.hypot(targetX,targetZ);
+      const turn=before*wanted>.01?clamp(1-(targetX*state.vx+targetZ*state.vz)/(before*wanted),0,2):0;
+      const grip=state.grounded?1:.64;
+      const limit=(stopping?30:wanted<before?22+turn*10:18+turn*11)*grip;
+      groundAcceleration=approach(Math.max(0,groundAcceleration),limit,STEP*(stopping?360:200+135*turn));
+      const change=Math.min(error*(1-Math.exp(-(stopping?36:23)*grip*STEP)),groundAcceleration*STEP);
       state.vx+=dx/error*change;state.vz+=dz/error*change;
     }
+    state.strideGrip=groundAcceleration;
     state.speed=Math.hypot(state.vx,state.vz);state.acceleration=(state.speed-before)/STEP;
     let angle=0;
     if(!brake&&magnitude>1e-5){const wanted=Math.atan2(-input.moveX,-input.moveZ);angle=Math.atan2(Math.sin(wanted-state.yaw),Math.cos(wanted-state.yaw));}
-    const targetRate=clamp(angle*12,-8,8);
-    walkYawRate=approach(walkYawRate,targetRate,STEP*60);
+    const targetRate=clamp(angle*17,-12,12);
+    walkYawRate=approach(walkYawRate,targetRate,STEP*(targetRate*walkYawRate<0?175:102));
     // Stop exactly at the requested facing, including a 180-degree reversal.
     const rotation=Math.abs(walkYawRate*STEP)>Math.abs(angle)?angle:walkYawRate*STEP;
     if(rotation===angle)walkYawRate=rotation/STEP;
@@ -298,7 +344,7 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     if(bodies.some(outside))return'校园边界';
     // Ground contact may raise wheels or feet before the centre crosses a
     // step. Check the resulting support height against overhead structures.
-    const barrierY=grounded&&mode!=='helicopter'&&mode!=='boat'?Math.max(y,ground.height,groundContactHeight(x,z,yaw,mode,y)):y;
+    const barrierY=(grounded||mode==='walk')&&mode!=='helicopter'&&mode!=='boat'?Math.max(y,ground.height,groundContactHeight(x,z,yaw,mode,y)):y;
     if(barriers.length)for(const p of bodies){const hit=barrierAt({...p,y:barrierY},p.radius,p.minY??0,p.maxY??(mode==='helicopter'?3.4:mode==='roadster'?1.7:2));if(hit)return hit.label||'围栏边界';}
     const nearbyBuildings=buildingsForBodies(bodies);
     if(bodies.some(p=>nearbyBuildings.some(b=>barrierY+(p.minY??0)<(b.height??18)+.5&&barrierY+(p.maxY??(mode==='helicopter'?3.4:mode==='roadster'?1.7:2))>(b.minHeight??0)&&overlapsPolygon(p,p.radius,b))))return'建筑边界';
@@ -474,14 +520,24 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     if(saved.y>BASE_Y+maximum+.01)return{ok:false,reason:'返回位置超出飞行高度范围'};
     const grounded=saved.grounded!==false;
     const floodReturn=mode==='walk'&&campusWater.active&&campusWater.sample(saved).wet&&saved.y<=campusWater.sample(saved).waterY+.4;
-    if(!grounded&&!floodReturn&&!['spider','roadster','hoverboard','helicopter'].includes(mode))return{ok:false,reason:'该移动方式需要地面落脚点'};
+    const strideReturn=mode==='walk'&&!grounded&&!floodReturn&&finite(saved.strideHeight)&&saved.strideHeight>0&&saved.strideHeight<2.4&&Math.abs(saved.verticalSpeed)<=10;
+    if(!grounded&&!floodReturn&&!strideReturn&&!['spider','roadster','hoverboard','helicopter'].includes(mode))return{ok:false,reason:'该移动方式需要地面落脚点'};
     const pose={x:saved.x,y:saved.y,z:saved.z,yaw:saved.yaw,mode,grounded,
       vx:saved.vx??0,vz:saved.vz??0,speed:saved.speed??0,verticalSpeed:saved.verticalSpeed??0,
       pitch:saved.pitch??0,lean:saved.lean??0,rotorPower:saved.rotorPower??(grounded?0:mode==='hoverboard'?.72:mode==='helicopter'?1:0),
       altitudeTarget:saved.altitudeTarget??null,flightEnabled:mode==='roadster'&&saved.flightEnabled===true};
     if(Math.max(Math.abs(pose.vx),Math.abs(pose.vz),Math.abs(pose.speed),Math.abs(pose.verticalSpeed))>100||Math.abs(pose.pitch)>Math.PI||Math.abs(pose.lean)>Math.PI||pose.rotorPower<0||pose.rotorPower>1)return{ok:false,reason:'返回运动状态超出有效范围'};
+    if(strideReturn){
+      const support=pose.y-saved.strideHeight;
+      if(Math.abs(contactAt(pose.x,pose.z,0,support).height-support)>.02||
+         obstacleAt(pose.x,pose.z,pose.yaw,'walk',support,null,true))return{ok:false,reason:'起跳位置的落脚面已改变'};
+      pose.strideHeight=saved.strideHeight;
+      pose.strideGrip=clamp(Number(saved.strideGrip)||0,0,42);
+      pose.stridePower=clamp(Number(saved.stridePower)||0,0,1);
+    }
+    if(mode==='walk')pose.stridePhase=finite(saved.stridePhase)?saved.stridePhase:0;
     const bodies=bodySamples(pose.x,pose.z,pose.yaw,mode,pose),height=mode==='helicopter'?3.4:mode==='roadster'?1.7:mode==='spider'?2.08:2;
-    const ground=contactAt(pose.x,pose.z,0,pose.y),bodyY=grounded&&mode!=='boat'?Math.max(pose.y,ground.height):pose.y;
+    const ground=contactAt(pose.x,pose.z,0,pose.y-(pose.strideHeight||0)),bodyY=grounded&&mode!=='boat'?Math.max(pose.y,ground.height):pose.y;
     if(bodies.some(outside))return{ok:false,reason:'返回位置超出校园边界'};
     for(const body of bodies){
       const minY=body.minY??0,maxY=body.maxY??height;
@@ -508,6 +564,7 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     // Resets clear transient input and web state. Saved motion is assigned last
     // so the next fixed step starts from the returned velocity, not an old trip.
     Object.assign(state,check.pose);verticalSpeed=check.pose.verticalSpeed;
+    if(check.pose.strideHeight)groundAcceleration=check.pose.strideGrip;
     state.progress=contactAt(state.x,state.z).progress;state.acceleration=0;state.yawRate=0;
     if(mode==='spider')state.roofIndex=state.grounded?spider.supportAt(state).roof:null;
     state.flightPhase=mode==='boat'?'water':state.grounded?'ground':mode==='roadster'?(verticalSpeed<-.08?'descending':verticalSpeed>.08?'ascending':'coasting'):mode==='hoverboard'?'hover':state.flightPhase;
@@ -516,6 +573,7 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
   function placeWalker(pose){return placeMode(pose,'walk');}
   function setMode(mode){if(!MODES.has(mode))return{ok:false,reason:'未知移动方式'};if(mode===state.mode)return{ok:true};
     if(mode==='boat')return{ok:false,reason:'请靠近岸边游艇按 F 登船'};
+    if(state.strideHeight>0)return{ok:false,reason:'落地后再切换'};
     if((state.mode==='helicopter'||state.mode==='roadster'||state.mode==='hoverboard'||state.mode==='spider')&&!state.grounded)return{ok:false,reason:'请先在陆地降落，再切换移动方式'};
     if(state.mode==='spider'&&Math.abs(state.y-contactAt(state.x,state.z).height)>.3)return{ok:false,reason:'请先从屋顶回到地面，再切换移动方式'};
     const reason=obstacleAt(state.x,state.z,state.yaw,mode,state.y);
@@ -531,7 +589,11 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
   }
   function fixedUpdate(input){const forward=clamp(Number(input.forward)||0,-1,1),turn=clamp(Number(input.turn)||0,-1,1),vertical=clamp(Number(input.vertical)||0,-1,1),brake=!!input.brake;
     state.elapsed+=STEP;state.blockedReason='';state.braking=brake;previousBodyPose={pitch:state.pitch,lean:state.lean};
-    if(campusWater.step(STEP,input)){verticalSpeed=0;groundAcceleration=0;return;}
+    const oldFootY=state.y;
+    const recovering=state.mode==='walk'&&!state.grounded&&!state.strideHeight;
+    if(state.mode==='walk'&&state.strideHeight>0)state.y-=state.strideHeight;
+    if(campusWater.step(STEP,input)){verticalSpeed=0;groundAcceleration=0;resetLeap();return;}
+    if(recovering){state.grounded=true;contactPose();}
     if(state.mode==='spider'){spider.step(STEP,input);return;}
     if(state.mode==='boat'){
       const oldSpeed=state.speed;
@@ -549,16 +611,17 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     }
     let nextYaw=state.yaw;const worldWalking=state.mode==='walk'&&finite(input.moveX)&&finite(input.moveZ);
     if(state.mode==='walk'){
+      startStride(input);
       if(worldWalking)nextYaw=worldWalk(input,brake);
       else{groundSpeed(brake?0:forward*(input.fast?5.2:3.2),{acceleration:8.5,deceleration:brake?12:11,brake});
         walkYawRate=approach(walkYawRate,turn*2.2,STEP*(turn?18:26));nextYaw+=walkYawRate*STEP;}
       state.steeringAngle=0;state.lean=0;
     }else if(state.mode==='scooter'){
-      const target=brake?0:forward*(forward<0?1.1:7.5);
+      const target=brake?0:forward*(forward<0?1.1:input.fast?10.4:7.5);
       // Faster campus travel retains a short coast and a decisive brake before
       // junctions; reverse remains a slow manoeuvre around parked vehicles.
-      groundSpeed(target,{acceleration:3.4,deceleration:brake?10.5:4.8,brake});
-      const steering=turn*.5/(1+.065*state.speed*state.speed);state.steeringAngle=approach(state.steeringAngle,steering,STEP*1.8);const yawRate=state.speed*Math.tan(state.steeringAngle)/1.15;nextYaw+=yawRate*STEP;
+      groundSpeed(target,{acceleration:input.fast?5.2:3.4,deceleration:brake?12.5:5.6,brake});
+      const steering=turn*.5/(1+.065*state.speed*state.speed);state.steeringAngle=approach(state.steeringAngle,steering,STEP*(turn?2.3:3.1));const yawRate=state.speed*Math.tan(state.steeringAngle)/1.15;nextYaw+=yawRate*STEP;
       state.lean=approach(state.lean,clamp(-yawRate*state.speed*.035,-.18,.18),STEP*.6);
     }else if(state.mode==='roadster'){
       state.rotorPower=0;const lift=roadsterLift(input),airborne=!state.grounded||lift>0;
@@ -598,11 +661,12 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     }else{
       state.rotorPower=approach(state.rotorPower,1,STEP*.65);
       const flight=state.y>contactAt(state.x,state.z).height+.15||vertical>0&&state.rotorPower>.4;
-      state.speed=approach(state.speed,brake||!flight?0:forward*(forward<0?8:18),STEP*(brake?9:5));nextYaw+=turn*.85*STEP*state.rotorPower;
+      state.speed=approach(state.speed,brake||!flight?0:forward*(forward<0?8:input.fast?26:18),STEP*(brake?9:input.fast?7.5:5));nextYaw+=turn*.85*STEP*state.rotorPower;
       verticalSpeed=approach(verticalSpeed,vertical*4.8*Math.min(1,state.rotorPower/.7),STEP*4);
       const clearance=Math.max(0,state.y-contactAt(state.x,state.z).height),tiltLimit=Math.min(1,clearance/2);
       state.pitch=clamp(approach(state.pitch,clamp(-state.speed*.012,-.22,.1)*tiltLimit,STEP*.5),-.22*tiltLimit,.1*tiltLimit);state.lean=clamp(approach(state.lean,-turn*Math.abs(state.speed)/18*.14*tiltLimit,STEP*.5),-.14*tiltLimit,.14*tiltLimit);
     }
+    const previousDistance=state.distance;
     let nextX=state.x+(worldWalking?state.vx:-Math.sin(nextYaw)*state.speed)*STEP,nextZ=state.z+(worldWalking?state.vz:-Math.cos(nextYaw)*state.speed)*STEP;
     let reason=obstacleAt(nextX,nextZ,nextYaw,state.mode,state.y,state);
     if(!reason&&state.mode!=='helicopter'&&trafficBlocked(nextX,nextZ,nextYaw))reason='前方人车';
@@ -627,7 +691,7 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
     if(state.mode==='walk'||state.mode==='scooter'){state.yawRate=(state.yaw-beforeYaw)/STEP;if(Math.abs(state.yaw-nextYaw)>EPS)walkYawRate=0;}
     if(state.mode==='roadster'){state.yawRate=(state.yaw-beforeYaw)/STEP;if(Math.abs(state.yaw-nextYaw)>EPS)roadsterYawRate=0;}
     if(state.mode==='hoverboard'){state.yawRate=(state.yaw-beforeYaw)/STEP;if(Math.abs(state.yaw-nextYaw)>EPS)boardYawRate=0;}
-    state.yaw=Math.atan2(Math.sin(state.yaw),Math.cos(state.yaw));
+    if(Math.abs(state.yaw)>Math.PI)state.yaw=Math.atan2(Math.sin(state.yaw),Math.cos(state.yaw));
     if(state.mode==='helicopter'||state.mode==='roadster'&&(state.flightEnabled||!state.grounded)||state.mode==='hoverboard'){
       const roadster=state.mode==='roadster',hoverboard=state.mode==='hoverboard',height=roadster?1.7:hoverboard?2.4:3.4,maximum=roadster?ROADSTER.ceiling:hoverboard?HOVERBOARD.ceiling:120,effectiveVertical=roadster?roadsterLift(input):hoverboard&&brake?0:vertical;
       const flightBodies=bodySamples(state.x,state.z,state.yaw,state.mode),ground=contactAt(state.x,state.z),waterFloor=roadster||hoverboard?flightBodies.some(p=>!contactAt(p.x,p.z,p.radius).allowed):ground.overWater&&!ground.onBridge;
@@ -666,14 +730,32 @@ export function createPlayerMotion({route,world={},traffic=()=>[],getPoseAt}={})
       state.verticalSpeed=verticalSpeed;state.progress=ground.progress;
       if(roadster)state.flightPhase=state.grounded?(state.flightEnabled?'armed':'ground'):verticalSpeed<-.08?'descending':verticalSpeed>.08?'ascending':state.y<=floor+EPS||state.y>=ceiling-EPS?'blocked':'coasting';
       else if(hoverboard)state.flightPhase=state.grounded?'ground':verticalSpeed<-.08?'descending':verticalSpeed>.08?'ascending':Math.abs(state.speed)>.15?'cruise':'hover';
-    }else contactPose();
+    }else{
+      const inStride=state.mode==='walk'&&!state.grounded;
+      contactPose();
+      if(inStride)finishStride(oldFootY);
+      else if(state.mode==='walk'){
+        verticalSpeed=0;state.verticalSpeed=0;
+        // One half-cycle per footfall. At speed extend the stride, not just
+        // the playback rate. Only genuine ground displacement counts.
+        const stepLength=.62+Math.min(state.speed,5.2)*.16;
+        state.stridePhase+=(state.distance-previousDistance)*Math.PI/stepLength;
+      }
+    }
   }
-  function step(dt,input={}){if(!finite(dt)||dt<0)throw new TypeError('Frame duration must be non-negative seconds.');accumulator+=Math.min(dt,.25);if(state.mode==='spider'){if(input.jump)jumpPending=true;if(input.zip)zipPending=true;if(input.point)pointPending=true;}
+  function step(dt,input={}){if(!finite(dt)||dt<0)throw new TypeError('Frame duration must be non-negative seconds.');accumulator+=Math.min(dt,.25);
+    if(state.mode==='walk'&&state.waterMode==='dry'){
+      if(input.jump&&!jumpHeld)jumpBuffer=.18;
+      jumpHeld=!!input.jump;
+    }
+    if(state.mode==='spider'){if(input.jump)jumpPending=true;if(input.zip)zipPending=true;if(input.point)pointPending=true;}
     let iterations=0;while(accumulator+1e-10>=STEP&&iterations++<31){fixedUpdate(jumpPending||zipPending||pointPending?{...input,jump:!!input.jump||jumpPending,zip:!!input.zip||zipPending,point:!!input.point||pointPending}:input);jumpPending=false;zipPending=false;pointPending=false;accumulator-=STEP;}return state;
   }
   const spider=createWebSwingMotion({state,world:{buildings,water,bounds,...(barriers.length?{barrierAt,barrierSweep,barrierVertical}:{})},groundAt,traffic,guideAt:sample});
-  function clearActionInputs(){jumpPending=false;zipPending=false;pointPending=false;spider.clearActionInputs();}
-  function suspend(){state.speed=0;verticalSpeed=0;state.verticalSpeed=0;accumulator=0;jumpPending=false;zipPending=false;pointPending=false;resetRoadsterControls();resetBoardControls();resetGroundControls();if((state.mode==='roadster'||state.mode==='hoverboard')&&!state.grounded){state.altitudeTarget=state.mode==='roadster'?null:state.y;state.pitch=0;state.lean=0;state.flightPhase=state.mode==='roadster'?'coasting':'hover';if(state.mode==='roadster')state.jetPower=0;}spider.suspend();}
+  function clearActionInputs(){jumpHeld=false;jumpBuffer=0;jumpPending=false;zipPending=false;pointPending=false;spider.clearActionInputs();}
+  function suspend(){
+    if(state.mode==='walk'&&state.strideHeight>0){state.y-=state.strideHeight;state.grounded=true;}
+    state.speed=0;verticalSpeed=0;state.verticalSpeed=0;accumulator=0;jumpPending=false;zipPending=false;pointPending=false;resetRoadsterControls();resetBoardControls();resetGroundControls();if((state.mode==='roadster'||state.mode==='hoverboard')&&!state.grounded){state.altitudeTarget=state.mode==='roadster'?null:state.y;state.pitch=0;state.lean=0;state.flightPhase=state.mode==='roadster'?'coasting':'hover';if(state.mode==='roadster')state.jetPower=0;}spider.suspend();}
   const campusWater=createCampusWaterMotion({state,groundAt,canOccupy(p,radius){
     if(outside({...p,radius})||barrierAt(p,radius,0,1.85))return false;
     return !buildingIndex.queryBounds(p.x-radius,p.z-radius,p.x+radius,p.z+radius).some(b=>p.y<(b.height??18)+.05&&p.y+1.85>(b.minHeight??0)&&overlapsPolygon(p,radius,b));

@@ -3,7 +3,7 @@ import { createSpiderModel } from './spider-model.js';
 import { createHoverboardModel } from './hoverboard-model.js';
 import { createRoadsterModel } from './roadster-model.js';
 import {createActorLibrary} from './commute-actors.js';
-import {refineWalkingLegPose,refineWalkingUpperBodyPose,walkingAnimationSpeed} from './player-walking-pose.js';
+import {stridePose,refineWalkingLegPose,refineWalkingUpperBodyPose,walkingAnimationSpeed} from './player-walking-pose.js';
 import {createPlayerClothingDetails} from './player-clothing-details.js';
 import {createPlayerFootContacts} from './player-foot-contacts.js';
 
@@ -182,14 +182,16 @@ export function createPlayerModels(THREE,{groundAt}={}){
   }
   let rotorAngle=0,disposed=false,walkProgress=0,previousWalkDistance=null,previousWalkSpeed=0;
   const walkingHandRotation=new THREE.Matrix4();
+  const torsoMotion=new THREE.Matrix4(),pelvisOrigin=new THREE.Matrix4().makeTranslation(0,-.87,-.09);
+  const limbPoint=new THREE.Vector3();let physicalPhase=null;
   const walkingHeadTransform=new THREE.Matrix4(),walkingHeadOrigin=new THREE.Matrix4().makeTranslation(0,-1.385,-.052);
   function ensureMode(mode){
     if(disposed)return false;
     if(mode==='spider'&&!spider){spider=createSpiderModel(THREE);spider.group.name='spider-rig';spiderRoot.add(spider.group);spiderRoot.userData=spider.group.userData;}
     return !!modeGroups[mode];
   }
-  // Keep the original foot contacts and pre-speed-up cadence. Articulation is
-  // refined separately without fast-forwarding the familiar walking rhythm.
+  // Parked templates and standalone previews have no motion integrator.
+  // Keep their distance-based pose separate from the live player's stride.
   function update(state={},dt=0){
     if(disposed)return;
     const mode=state.mode??'walk';
@@ -210,7 +212,9 @@ export function createPlayerModels(THREE,{groundAt}={}){
     const bodySpeed=mode==='walk'&&finite(dt)<=0&&previousWalkDistance!==null?previousWalkSpeed:speed;
     if(mode==='walk'){
       const distance=finite(state.distance);
-      if(previousWalkDistance!==null&&distance>=previousWalkDistance){
+      physicalPhase=Number.isFinite(state.stridePhase)?state.stridePhase:null;
+      if(physicalPhase!==null)walkProgress=physicalPhase/5.2;
+      else if(previousWalkDistance!==null&&distance>=previousWalkDistance){
         const averageSpeed=(previousWalkSpeed+speed)/2;
         // Integrate distance deltas: multiplying total distance by a changing
         // speed ratio would snap the feet every time Shift is pressed/released.
@@ -223,8 +227,18 @@ export function createPlayerModels(THREE,{groundAt}={}){
       const pose=library.samplePose(agent,mode);
       const wet=mode==='walk'&&state.waterMode&&state.waterMode!=='dry';
       if(mode==='walk'&&!wet){
-        refineWalkingLegPose(pose,agent.speed);
-        refineWalkingUpperBodyPose(pose,{speed:walkingAnimationSpeed(bodySpeed),progress:walkProgress});
+        if(physicalPhase===null){
+          refineWalkingLegPose(pose,agent.speed);
+          refineWalkingUpperBodyPose(pose,{speed:walkingAnimationSpeed(bodySpeed),progress:walkProgress});
+        }else{
+          const {bob,roll,twist}=stridePose(pose,state);
+          torsoMotion.makeTranslation(0,.87+bob,.09)
+            .multiply(walkingHandRotation.makeRotationZ(roll))
+            .multiply(walkingHandRotation.makeRotationY(twist)).multiply(pelvisOrigin);
+          for(const name of ['shoulderL','elbowL','handL','shoulderR','elbowR','handR']){
+            const p=pose.points[name];limbPoint.fromArray(p).applyMatrix4(torsoMotion).toArray(p);
+          }
+        }
         // Straightening the authored torso must not tip the face toward the
         // sky. Let the head retain a level gaze around the neck attachment.
         walkingHeadTransform.makeTranslation(0,1.385,.052).multiply(walkingHandRotation.makeRotationX(-pose.pitch-.015)).multiply(walkingHeadOrigin);
@@ -249,6 +263,10 @@ export function createPlayerModels(THREE,{groundAt}={}){
           if(part.joint==='torso'||!part.joint)mesh.matrix.elements[14]+=pose.bodyOffsetZ;
           if(part.joint==='torso'&&(part.name==='skin'||part.name==='hair'))mesh.matrix.multiply(walkingHeadTransform);
           if(part.joint==='hand')mesh.matrix.multiply(walkingHandRotation.makeRotationX(pose.handRotation[part.anchor]));
+          if(physicalPhase!==null){
+            if(part.joint==='torso'||!part.joint)mesh.matrix.premultiply(torsoMotion);
+            if(part.joint==='shoe')mesh.matrix.multiply(walkingHandRotation.makeRotationX(pose.shoeAngle[part.anchor]));
+          }
         }
         mesh.matrixWorldNeedsUpdate=true;
       }
