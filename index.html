@@ -91,7 +91,7 @@
         const show=text=>{if(!completed){message.textContent=text;panel.hidden=false;document.getElementById('campus-entry-cover')?.setAttribute('aria-modal','false');}};
         const timer=setTimeout(()=>show('加载仍在进行。如果现场 Wi-Fi 较慢，可以继续等待，或切换手机流量后重试。请避免连续刷新。'),30000);
         panel.querySelector('button').addEventListener('click',()=>{
-          try{localStorage.setItem('campus-quality-mode-v1','smooth');}catch{}
+          try{sessionStorage.setItem('campus-retry-smooth','1');}catch{}
           location.reload();
         });
         window.addEventListener('campus:ready',()=>{completed=true;clearTimeout(timer);panel.hidden=true;});

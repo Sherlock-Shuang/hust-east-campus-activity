@@ -1,5 +1,5 @@
 import {getRoadProfile} from './building-profiles.js';
-import {createYunyuanPhotoParking} from './yunyuan-parking.js';
+import {createYunyuanPhotoParking,planBounds,nearBounds} from './yunyuan-parking.js';
 import {createEastNineParking,EAST_NINE_PARKING_IDS} from './east-nine-parking.js';
 import {createRouteLocator} from './route-locator.js';
 
@@ -239,7 +239,9 @@ export function createCommuteRoute(fc,{frame,geoToLocal,dormId=DORM,startAccess=
   function inside(p,ring){let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a.z>p.z)!==(b.z>p.z)&&p.x<(b.x-a.x)*(p.z-a.z)/(b.z-a.z)+a.x)hit=!hit;}return hit;}
   const obstacleRings=fc.features.filter(f=>['building','water'].includes(f.properties?.category)&&f.geometry?.type==='Polygon').map(f=>f.geometry.coordinates[0].map(project));
   const roadSegments=roads.flatMap(f=>{const width=getRoadProfile(f).width,lines=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates;return lines.flatMap(line=>line.slice(1).map((c,i)=>({a:project(line[i]),b:project(c),width})));});
-  function clear(p){if(obstacleRings.some(r=>inside(p,r)))return false;for(const e of roadSegments){const dx=e.b.x-e.a.x,dz=e.b.z-e.a.z,t=Math.max(0,Math.min(1,((p.x-e.a.x)*dx+(p.z-e.a.z)*dz)/(dx*dx+dz*dz)));if(Math.hypot(p.x-e.a.x-t*dx,p.z-e.a.z-t*dz)<e.width/2+1.2)return false;}return true;}
+  const obstacleBounds=obstacleRings.map(planBounds);
+  for(const e of roadSegments)e.bounds=planBounds([e.a,e.b]);
+  function clear(p){if(obstacleRings.some((r,i)=>nearBounds(p,obstacleBounds[i])&&inside(p,r)))return false;for(const e of roadSegments){if(!nearBounds(p,e.bounds,e.width/2+1.2))continue;const dx=e.b.x-e.a.x,dz=e.b.z-e.a.z,t=Math.max(0,Math.min(1,((p.x-e.a.x)*dx+(p.z-e.a.z)*dz)/(dx*dx+dz*dz)));if(Math.hypot(p.x-e.a.x-t*dx,p.z-e.a.z-t*dz)<e.width/2+1.2)return false;}return true;}
   const parkingPlaces=[];
   for(const f of fc.features.filter(f=>f.properties?.tags?.amenity==='bicycle_parking')){
     if(EAST_NINE_PARKING_IDS.includes(f.id))continue;
@@ -257,7 +259,7 @@ export function createCommuteRoute(fc,{frame,geoToLocal,dormId=DORM,startAccess=
   parkingPlaces.push(...createEastNineParking(fc,{frame,geoToLocal,roadSurfaces,locate}));
   const roadsideTrees=[];
   const junctions=[...trafficSignals,...crossings,...[...nodes.values()].filter(n=>new Set(n.links.map(e=>e.sourceId)).size>=3&&locate(n).distance<12)];
-  function nearObstacle(p){return obstacleRings.some(r=>inside(p,r)||r.some((a,i)=>{const b=r[(i+1)%r.length],dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz;if(!l2)return false;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/l2));return Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz)<2.1;}));}
+  function nearObstacle(p){return obstacleRings.some((r,index)=>nearBounds(p,obstacleBounds[index],2.1)&&(inside(p,r)||r.some((a,i)=>{const b=r[(i+1)%r.length],dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz;if(!l2)return false;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/l2));return Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz)<2.1;})));}
   for(let s=12;s<dismountProgress-10;s+=15){const seg=segments.find(g=>s>=g.startProgress&&s<=g.endProgress);if(!seg||seg.bridge||surfaceElevation(s)>.05)continue;const p=sourcePose(s),dx=seg.to.x-seg.from.x,dz=seg.to.z-seg.from.z,l=Math.hypot(dx,dz)||1;
     for(const side of[-1,1]){const offset=(seg.width/2+1.65)*side,candidate={x:p.x-dz/l*offset,z:p.z+dx/l*offset};if(!clear(candidate)||nearObstacle(candidate)||junctions.some(j=>distance(j,candidate)<12)||parkingPlaces.some(v=>distance(v,candidate)<2.5))continue;
       roadsideTrees.push({...candidate,y:.12,height:8+(roadsideTrees.length*1.618)%2,sourceRoadId:seg.sourceId,positionEvidence:'photo-informed inferred roadside planting; not surveyed individual trees'});

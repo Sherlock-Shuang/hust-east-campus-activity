@@ -1,5 +1,5 @@
 import {streetFootprint,createRoadClearance} from './street-clearance.js';
-import {footprintIntersectsRing} from './yunyuan-parking.js';
+import {createRingFilter} from './yunyuan-parking.js';
 import {waterFootprint} from './water-details.js';
 
 const PHOTO='/references/local-campus/east-nine-curtainwall.webp';
@@ -11,7 +11,8 @@ const hash=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)
 export function planEastNineParkingDetails(route,{model,heightAt=()=>.14,geometryBelowContact=0,surfaceHeightAt=(x,z)=>heightAt(x,z)-geometryBelowContact}={}){
   const parking=(route.parkingPlaces||[]).filter(p=>p.buildingSourceId==='way/1023544717'),clusters=new Map(),areas=new Map(),lines=[],signs=[],bollards=[];
   const roads=createRoadClearance(route),obstacles=(model?.records||[]).filter(r=>['building','water','green'].includes(r.category)).map(waterFootprint).filter(Boolean).flatMap(f=>f.polygons.map(p=>p[0]));
-  const clear=(x,z,w,d,yaw)=>!roads(x,z,w,d,yaw)&&!obstacles.some(r=>footprintIntersectsRing(streetFootprint(x,z,w,d,yaw),r));
+  const obstructed=createRingFilter(obstacles);
+  const clear=(x,z,w,d,yaw)=>!roads(x,z,w,d,yaw)&&!obstructed(streetFootprint(x,z,w,d,yaw));
   for(const p of parking){if(!clusters.has(p.clusterId))clusters.set(p.clusterId,[]);clusters.get(p.clusterId).push(p);if(!areas.has(p.sourceId))areas.set(p.sourceId,[]);areas.get(p.sourceId).push(p);}
   for(const [id,items]of clusters){
     const ref=items[0],{x:tx,z:tz}=ref.frontageTangent,nx=-tz,nz=tx,origin=ref.sourceParkingCentre;
@@ -33,7 +34,8 @@ export function planEastNineParkingDetails(route,{model,heightAt=()=>.14,geometr
     }
   }
   const occupied=parking.map(p=>streetFootprint(p.x,p.z,p.footprintWidth+.7,p.footprintLength+.7,p.yaw));
-  const fixtureClear=(x,z,w,d,yaw)=>clear(x,z,w,d,yaw)&&!occupied.some(r=>footprintIntersectsRing(streetFootprint(x,z,w+.65,d+.65,yaw),r));
+  const taken=createRingFilter(occupied);
+  const fixtureClear=(x,z,w,d,yaw)=>clear(x,z,w,d,yaw)&&!taken(streetFootprint(x,z,w+.65,d+.65,yaw));
   for(const [sourceId,items]of areas){
     const ref=items[0],origin=ref.sourceParkingCentre,{x:tx,z:tz}=ref.frontageTangent,nx=-tz,nz=tx;
     // At the end of a short parking strip, never in its central access aisle.

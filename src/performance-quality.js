@@ -16,7 +16,7 @@ const safeMode = mode => MODES.has(mode) ? mode : 'auto';
  * render cap, so a 30 Hz cap is not mistaken for a slow 60 Hz renderer. */
 export function createPerformanceQuality({
   deviceRatio=1, handheld=false, hardwareConcurrency, deviceMemory,
-  width=0, height=0, mode='auto',
+  width=0, height=0, mode='auto', adaptiveManual=false,
 }={}) {
   let nativeRatio=positive(deviceRatio)?deviceRatio:1;
   const limited=!!handheld||(positive(hardwareConcurrency)&&hardwareConcurrency<=4)||(positive(deviceMemory)&&deviceMemory<=4);
@@ -34,9 +34,12 @@ export function createPerformanceQuality({
     // go below 0.5 DPR because a hard minimum would defeat the pixel cap there.
     const base=Math.min(nativeRatio,handheld?1.25:1.5,preset.ratio,pixelCap);
     const pixelRatio=Number(Math.max(Math.min(nativeRatio,.25,base),base*(1-pixelStep*.125)).toFixed(3));
+    // Under pressure, keep fine geometry and the selected shadow resolution.
+    // Only spread out expensive auxiliary passes and shrink the colour buffer.
+    const cadence = level>0 ? 1+pixelStep*.5 : 1;
     const next={mode:selected,level,name:preset.name,pixelRatio,
-      shadowEnabled:preset.shadowEnabled,shadowMapSize:preset.shadowMapSize,shadowIntervalMs:preset.shadowIntervalMs,
-      reflectionEnabled:preset.reflectionEnabled&&!handheld,reflectionIntervalMs:preset.reflectionIntervalMs,
+      shadowEnabled:preset.shadowEnabled,shadowMapSize:preset.shadowMapSize,shadowIntervalMs:preset.shadowIntervalMs*cadence,
+      reflectionEnabled:preset.reflectionEnabled&&!handheld,reflectionIntervalMs:preset.reflectionIntervalMs*cadence,
       detailDistanceScale:preset.detailDistanceScale,trafficHz:preset.trafficHz,maxFps:handheld||level===0?30:60};
     if(!budget||Object.keys(next).some(key=>next[key]!==budget[key]))budget=Object.freeze({...next,revision:++revision});
     return budget;
@@ -66,11 +69,13 @@ export function createPerformanceQuality({
       // A single loading gap is ignored. Several consecutive visible draws at
       // 0.5–4 fps are real pressure too; weak GPUs must not get stuck forever.
       if(!positive(elapsedMs)||elapsedMs>2000){clearEvidence();return budget;}
-      if(selected!=='auto')return budget;
+      const manual=selected!=='auto';
+      if(manual&&(!adaptiveManual||level===0))return budget;
       if(elapsedMs>250){
         clearWindow();healthyMs=0;
         if(++severeFrames>=3){
-          if(level>0){level--;pixelStep=0;}else pixelStep=Math.min(4,pixelStep+1);
+          if(manual)pixelStep=Math.min(2,pixelStep+1);
+          else if(level>0){level--;pixelStep=0;}else pixelStep=Math.min(4,pixelStep+1);
           severeFrames=0;lastReason='sustained-stall';return refresh();
         }
         return budget;
@@ -88,13 +93,15 @@ export function createPerformanceQuality({
       lastAverageMs=average;lastCpuMs=cpuAverage;
       if(pressure){
         healthyMs=0;
-        if(level>0){level--;pixelStep=0;lastReason=cpuAverage>target?'main-thread-pressure':'frame-pressure';}
+        if(manual || (level>0 && pixelStep<2 && average<34 && target<24)){
+          if(pixelStep<2){pixelStep++;lastReason='pixel-pressure';}
+        }else if(level>0){level--;pixelStep=0;lastReason=cpuAverage>target?'main-thread-pressure':'frame-pressure';}
         else if(pixelStep<4){pixelStep++;lastReason='pixel-pressure';}
       }else if(healthy){
         healthyMs+=bucketMs;
-        if(healthyMs>=20000){
+        if(healthyMs>=(manual?8000:20000)){
           if(pixelStep>0){pixelStep--;lastReason='pixel-recovery';}
-          else if(level<autoCeiling){level++;lastReason='quality-recovery';}
+          else if(!manual&&level<autoCeiling){level++;lastReason='quality-recovery';}
           healthyMs=0;
         }
       }else healthyMs=0;

@@ -26,6 +26,13 @@
   to = "/works/tasay/index.html"
   status = 200
 
+# Only Vite's fingerprinted build output is immutable. The HTML entry,
+# original campus data, live state and independently deployed works stay fresh.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
 [[headers]]
   for = "/api/*"
   [headers.values]

@@ -1,3 +1,4 @@
+import {clipBounds,overlapsBounds} from './clip-bounds.js';
 import clipping from 'polygon-clipping';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {getRoadProfile} from './building-profiles.js';
@@ -27,7 +28,13 @@ function ribbon(points,width){
 }
 function union(polygons){const nonempty=polygons.filter(p=>p?.length).map(clean);return nonempty.length?clipping.union(...nonempty):[];}
 const intersection=(a,b)=>a.length&&b.length?clipping.intersection(clean(a),clean(b)):[];
-const difference=(a,...cuts)=>a.length?clipping.difference(clean(a),...cuts.filter(p=>p?.length).map(clean)):[];
+function difference(a,...cuts){
+  if(!a.length)return [];
+  const source=clean(a),area=clipBounds(source);
+  // The forecourt previously submitted every campus road to the sweep line.
+  const local=cuts.filter(p=>p?.length&&overlapsBounds(area,clipBounds(p)));
+  return clipping.difference(source,...local.map(clean));
+}
 
 export function heightAtEastNineGround(plan,x,z){
   let y=DATUM;

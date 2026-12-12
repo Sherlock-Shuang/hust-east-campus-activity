@@ -4,6 +4,17 @@ export function getQualityStorage(){try{return globalThis.localStorage;}catch{re
 export function readQualityPreference(storage=getQualityStorage()){
   try { const value=storage?.getItem(KEY);return MODES.has(value)?value:'auto'; } catch { return 'auto'; }
 }
+// Recovery applies to this navigation only. An explicit preference survives
+// transient WebGL failures and a slow network on the preceding visit.
+export function readStartupQuality(){
+  try{
+    if(globalThis.sessionStorage?.getItem('campus-retry-smooth')==='1'){
+      globalThis.sessionStorage.removeItem('campus-retry-smooth');
+      return 'smooth';
+    }
+  }catch{}
+  return readQualityPreference();
+}
 export function mountPerformanceUI({document,storage,onChange,mode='auto'}={}){
   const select=document.getElementById('performance-mode');
   if(!select)return {update(){},dispose(){}};

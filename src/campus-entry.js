@@ -7,7 +7,7 @@ import './survey.css';
 import './transport-ui.css';
 import './mobile-controls.css';
 installBrowserCompatibility();
-mountEntryCover({document,window,mountMotion:mountEntryCoverMotion});
+mountEntryCover({document,window,transitionMs:360,mountMotion:mountEntryCoverMotion});
 // Fetch maps while the larger scene module downloads. The scene consumes this
 // same promise; attach a handler now so an early failure is never unhandled.
 getCampusStartupData().catch(()=>{});

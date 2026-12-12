@@ -134,8 +134,8 @@ export function* buildAquaticPlantPlan({ record, footprint = record && waterFoot
 
 export function planAquaticPlants(options={}){const iterator=buildAquaticPlantPlan(options);let step;do{step=iterator.next();}while(!step.done);return step.value;}
 
-function leafGeometry(THREE, variant) {
-  const positions = [0, 0, 0], uv = [.5, .5], indices = [], segments = 16, rings = [.29, .64, 1];
+function leafGeometry(THREE, variant, distant=false) {
+  const positions = [0, 0, 0], uv = [.5, .5], indices = [], segments = distant ? 9 : 16, rings = distant ? [1] : [.29, .64, 1];
   for (const radius of rings) for (let i = 0; i < segments; i++) {
     const angle = i / segments * Math.PI * 2;
     const irregularity = .968 + Math.sin(angle * 3 + variant * 1.7) * .018 + Math.cos(angle * 7 - variant) * .011;
@@ -208,10 +208,10 @@ export function* buildAquaticPlants(THREE, { record, footprint, roads = [], maxL
   const lastCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
   const plantingBounds = new THREE.Box3();
   let lastProjection = NaN, lastViewport = NaN, fullDetail = true;
-  function cacheBatch(mesh, leaves) {
+  function cacheBatch(mesh, leaves, distant) {
     const data=mesh.instanceMatrix.array.slice(),colours=mesh.instanceColor?.array.slice();
     const matrices=leaves.map((_,i)=>data.subarray(i*16,i*16+16)),colors=colours&&leaves.map((_,i)=>({r:colours[i*3],g:colours[i*3+1],b:colours[i*3+2]}));
-    batches.push({mesh,indices:leaves.map(leaf=>leafIndices.get(leaf)),colours,visible:[],selection:createStaticInstanceSelection(mesh,{matrices,colors,stableSlots:true})});
+    batches.push({mesh,distant,full:mesh.geometry,indices:leaves.map(leaf=>leafIndices.get(leaf)),colours,visible:[],selection:createStaticInstanceSelection(mesh,{matrices,colors,stableSlots:true})});
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   }
@@ -246,7 +246,9 @@ export function* buildAquaticPlants(THREE, { record, footprint, roads = [], maxL
       mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
       group.add(mesh);
-      cacheBatch(mesh, leaves);
+      const distant = leafGeometry(THREE, variant, true);
+      geometries.push(distant);
+      cacheBatch(mesh, leaves, distant);
       counts.drawCalls++;
     }
     const emergent = layout.leaves.filter(leaf => leaf.emergent);
@@ -282,7 +284,7 @@ export function* buildAquaticPlants(THREE, { record, footprint, roads = [], maxL
     if (disposed || !batches.length) return false;
     const restore = !camera?.isPerspectiveCamera;
     if (restore && fullDetail) return false;
-    let allHidden = false;
+    let allHidden = false, useDistant = false;
     if (restore) visibility.fill(1);
     else {
       camera.getWorldPosition(cameraPosition);
@@ -296,11 +298,17 @@ export function* buildAquaticPlants(THREE, { record, footprint, roads = [], maxL
       // The source lake is static and metre-scaled. Its broad bounds make the
       // common dormitory view O(1), rather than visiting all 12,000 leaves.
       const minDistance = plantingBounds.distanceToPoint(localCamera);
+      // A leaf subtending only a few pixels needs its silhouette, not all
+      // three rows of curved veins. Keep the same placement and colour.
+      const previousDistant=batches[0].mesh.geometry===batches[0].distant;
+      useDistant=minDistance>Math.max(24,.045*projection*viewport)*(previousDistant?.82:1);
       if (minDistance > .21 * projection * viewport / .9) allHidden = true;
       else selectLeaves(localCamera,projection*viewport,visibility);
     }
     let changed = false;
     for (const batch of batches) {
+      const geometry=useDistant&&batch.distant||batch.full;
+      if(batch.mesh.geometry!==geometry){batch.mesh.geometry=geometry;changed=true;}
       const {indices,visible,selection}=batch;visible.length=0;
       if(!allHidden)for(let i=0;i<indices.length;i++)if(visibility[indices[i]])visible.push(i);
       const dirty=selection.update(visible,{sourceOrder:restore});changed=changed||dirty;

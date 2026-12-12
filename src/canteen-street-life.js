@@ -2,7 +2,7 @@ import {createTreeLayer} from './vegetation.js';
 import {createPlayerWorld} from './player-experience.js';
 import {getRoadProfile} from './building-profiles.js';
 import {streetFootprint} from './street-clearance.js';
-import {footprintIntersectsRing} from './yunyuan-parking.js';
+import {createRingFilter,planBounds,nearBounds} from './yunyuan-parking.js';
 import {planYunyuanSouthPrecinct} from './yunyuan-south-precinct.js';
 
 export const CANTEEN_STREET_SOURCES=Object.freeze({building:'way/103757021',road:'way/98831423',walk:'way/1483567174',stairs:['way/110398904','way/110398907']});
@@ -28,16 +28,30 @@ function* buildCanteenStreetPlan(model,{frame,geoToLocal,southPlan,existingTrees
   // Approaches and stairs remain clear at every elevation, including their
   // ground-level mouths, rather than merely testing nearby wall columns.
   const reservedSurfaces=south.walkSurfaces.filter(s=>/stair|approach/.test(s.kind));
+  const obstructed=createRingFilter([...blocks.map(b=>b.rings[0]),...reservedSurfaces.map(s=>s.polygon)]);
+  for(const b of blocks)b.bounds=planBounds(b.rings[0]);
+  const spans=roads.filter(r=>!r.bridge&&!r.tunnel).flatMap(r=>r.points.slice(1).map((b,i)=>{
+    const a=r.points[i];
+    return {a,b,bounds:planBounds([a,b]),half:r.width/2};
+  }));
+  function onRoad(p,pad){
+    for(const s of spans){
+      const radius=s.half+pad;
+      if(nearBounds(p,s.bounds,radius)&&segmentDistance(p,s.a,s.b)<radius)return true;
+    }
+    return false;
+  }
   const trunkClear=(p,r=.55)=>{
-    if(blocks.some(b=>(inside(p,b.rings[0])&&!b.rings.slice(1).some(h=>inside(p,h)))||b.rings.some(ring=>edgeDistance(p,ring)<r+.15)))return false;
+    if(blocks.some(b=>nearBounds(p,b.bounds,r+.15)&&((inside(p,b.rings[0])&&!b.rings.slice(1).some(h=>inside(p,h)))||b.rings.some(ring=>edgeDistance(p,ring)<r+.15))))return false;
     if(reservedSurfaces.some(s=>inside(p,s.polygon)||edgeDistance(p,s.polygon)<r+.65))return false;
-    if(roads.some(road=>!road.bridge&&!road.tunnel&&road.points.slice(1).some((b,i)=>segmentDistance(p,road.points[i],b)<road.width/2+r+.16)))return false;
+    if(onRoad(p,r+.16))return false;
     if(existingTrees.some(t=>distance(t,p)<(t.trunkRadius??.45)+r+1.2))return false;
     if(existingParking.some(t=>distance(t,p)<1.65+r))return false;
     if(groundAt){const g=groundAt(p.x,p.z,r,.14);if(!g.allowed||Math.abs(g.height-.14)>.12)return false;}
     return true;
   };
   const occupied=existingParking.map(p=>streetFootprint(p.x,p.z,1.18,2.36,p.yaw??0));
+  const taken=createRingFilter(occupied);
   const offsets=[-6.75,6.85,-8.15,8.3,-9.3,10.0];
   const planting=[151,160,181,190,199,208,217,229,246,258,279,302,326,340];
   for(const [i,z]of planting.entries())for(const side of[-1,1]){
@@ -64,10 +78,10 @@ function* buildCanteenStreetPlan(model,{frame,geoToLocal,southPlan,existingTrees
       const candidates=(side<0?[-6.65,-6.95,-7.25,-13.9,-15.4]:[6.2,8.1,10.4]).map(off=>({x:road.x+off+(random(key+1)-.5)*.5,z:z+(random(key+3)-.5)*.55}));
       for(const p of candidates){
         const poly=streetFootprint(p.x,p.z,1.15,2.36,yaw),samples=[p,...poly,...poly.map((a,i)=>({x:(a.x+poly[(i+1)%4].x)/2,z:(a.z+poly[(i+1)%4].z)/2}))];
-        if(blocks.some(b=>footprintIntersectsRing(poly,b.rings[0]))||reservedSurfaces.some(s=>footprintIntersectsRing(poly,s.polygon)))continue;
-        if(samples.some(q=>roads.some(r=>!r.bridge&&!r.tunnel&&r.points.slice(1).some((b,i)=>segmentDistance(q,r.points[i],b)<r.width/2+.19))))continue;
+        if(obstructed(poly))continue;
+        if(samples.some(q=>onRoad(q,.19)))continue;
         if([...existingTrees,...plan.trees].some(t=>inside(t,poly)||edgeDistance(t,poly)<(t.trunkRadius??.45)+.3))continue;
-        if(occupied.some(r=>footprintIntersectsRing(poly,r)))continue;
+        if(taken(poly))continue;
         if(groundAt&&samples.some(q=>{const g=groundAt(q.x,q.z,.05,.14);return!g.allowed||Math.abs(g.height-.14)>.1;}))continue;
         const id=96000+plan.parking.length,boardingPose={x:p.x+Math.cos(yaw)*.98,z:p.z-Math.sin(yaw)*.98,y:.14,yaw,mode:'walk',view:'first'};
         plan.parking.push({...p,y:.161,yaw,id,colorIndex:Math.floor(random(key+19)*8),activityId:id,activityRegion:'canteen-street',clusterId:`canteen-${cluster}-${side}`,buildingSourceId:south.sourceId,sourceRoadId:main.id,estimated:true,steeringAngle:(random(key+8)-.5)*.45,lean:(random(key+9)-.5)*.04,footprintWidth:1.05,footprintLength:2.24,boardingPose,locationEvidence:'photograph-informed inferred kerb/forecourt parking; not mapped inventory'});
@@ -110,7 +124,7 @@ function* buildCanteenStreetPlan(model,{frame,geoToLocal,southPlan,existingTrees
     if(++groundCandidates%8===0)yield {stage:'食堂树影规划',completed:groundCandidates};
     const poly=streetFootprint(x+.75,z+.75,1.5,1.5);
     if(!poly.every(p=>inside(p,boundary)))continue;
-    if(blocks.some(b=>footprintIntersectsRing(poly,b.rings[0]))||reservedSurfaces.some(s=>footprintIntersectsRing(poly,s.polygon)))continue;
+    if(obstructed(poly))continue;
     plan.dapplePatches.push({polygon:poly,y:.022,sourceId:south.sourceId,surfaceType:'open-lower-forecourt'});
   }
   return plan;

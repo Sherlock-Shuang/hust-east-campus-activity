@@ -52,9 +52,11 @@ export function* buildSurfaceMaterials(THREE) {
       if(reuse)continue;
       for(let x=0;x<size;x++){
       const p=(y*size+x)*4, [r,g,b,h]=sample(x/size,y/size,x,y);
-      color.set([clamp(r),clamp(g),clamp(b),255],p);height.set([clamp(h),clamp(h),clamp(h),255],p);
+      color[p]=clamp(r);color[p+1]=clamp(g);color[p+2]=clamp(b);
+      height[p]=height[p+1]=height[p+2]=clamp(h);
       const matte=clamp(255*(1-roughnessVariation+roughnessVariation*hash(x,y,19)));
-      finish.set([matte,matte,matte,255],p);
+      finish[p]=finish[p+1]=finish[p+2]=matte;
+      color[p+3]=height[p+3]=finish[p+3]=255;
     }
     }
     if(!reuse&&typeof WeakRef==='function')surfacePixelCache.set(key,[color,height,finish].map(data=>new WeakRef(data)));

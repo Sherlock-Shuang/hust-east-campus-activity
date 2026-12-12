@@ -4,7 +4,7 @@ body.entry-cover-open{overflow:hidden;background:#2c2638}
 body.entry-cover-open #campus-music{visibility:hidden}
 #campus-entry-cover{
   isolation:isolate;min-height:100dvh;touch-action:manipulation;
-  opacity:1;transition:opacity 900ms cubic-bezier(.3,0,.3,1),visibility 900ms;
+  opacity:1;transition:opacity 360ms cubic-bezier(.3,0,.3,1),visibility 360ms;
   -webkit-tap-highlight-color:transparent;
 }
 #campus-entry-cover .entry-cover-scene{position:absolute;inset:0;transform:scale(1);transition:transform 1100ms cubic-bezier(.2,.5,.3,1)}

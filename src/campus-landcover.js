@@ -54,7 +54,9 @@ export function* buildCampusLandcoverPlan(model,{frame,geoToLocal,maxTrees=7800,
   }
   function blocked(x,z,radius=0){
     const reach=Math.ceil(radius/cellSize),cx=Math.floor(x/cellSize),cz=Math.floor(z/cellSize),seen=new Set();
-    for(let ix=-reach;ix<=reach;ix++)for(let iz=-reach;iz<=reach;iz++)for(const o of cells.get(`${cx+ix}/${cz+iz}`)||[]){if(seen.has(o))continue;seen.add(o);if(pointInLandcover(x,z,o.polygons))return true;const m=o.margin+radius;for(const p of o.polygons)for(const ring of p)for(let i=0;i<ring.length;i++)if(sqSegment(x,z,ring[i],ring[(i+1)%ring.length])<m*m)return true;}return false;
+    for(let ix=-reach;ix<=reach;ix++)for(let iz=-reach;iz<=reach;iz++)for(const o of cells.get(`${cx+ix}/${cz+iz}`)||[]){const m=o.margin+radius,b=o.bounds;
+      if(x<b.minX-m||z<b.minZ-m||x>b.maxX+m||z>b.maxZ+m||seen.has(o))continue;
+      seen.add(o);if(pointInLandcover(x,z,o.polygons))return true;for(const p of o.polygons)for(const ring of p)for(let i=0;i<ring.length;i++)if(sqSegment(x,z,ring[i],ring[(i+1)%ring.length])<m*m)return true;}return false;
   }
   // Reconstructed access surfaces are distinct from open grass. Clear both
   // planted objects and the ground-cover polygons without editing source GIS.
@@ -69,6 +71,13 @@ export function* buildCampusLandcoverPlan(model,{frame,geoToLocal,maxTrees=7800,
     for(const [part,polygon] of polygons.entries())addObstacle([polygon],.4,'architecture-access',`${exclusion.id||`architecture-access-${index}`}${part?`:${part}`:''}`);
   }
   const treeCells=new Map();
+  function closeToTree(x,z){
+    const cx=Math.floor(x/6),cz=Math.floor(z/6);
+    for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
+      for(const t of treeCells.get(`${i}/${j}`)||[])if((t.x-x)**2+(t.z-z)**2<1.3**2)return true;
+    }
+    return false;
+  }
   function addTree(p){if(trees.length>=maxTrees||blocked(p.x,p.z))return false;const cx=Math.floor(p.x/6),cz=Math.floor(p.z/6);for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)for(const t of treeCells.get(`${cx+x}/${cz+z}`)||[])if((p.x-t.x)**2+(p.z-t.z)**2<(((p.spacing||5.1)+(t.spacing||5.1))*.5)**2)return false;trees.push(p);const key=`${cx}/${cz}`;if(!treeCells.has(key))treeCells.set(key,[]);treeCells.get(key).push(p);return true;}
   const sources=model.records.filter(r=>kindFor(r));
   const largeWoods=sources.filter(r=>kindFor(r)==='wood'&&(r.flatArea||0)>80000);
@@ -113,7 +122,7 @@ export function* buildCampusLandcoverPlan(model,{frame,geoToLocal,maxTrees=7800,
       // and tree rows, but do not scatter decorative shrubs across that lawn.
       if(blocked(x,z,radius)||!pointInLandcover(x,z,clipped)||photoOpenLawns.some(lawn=>pointInLandcover(x,z,lawn.polygons)))continue;
       if(Array.from({length:8},(_,i)=>[x+Math.cos(i*Math.PI/4)*radius,z+Math.sin(i*Math.PI/4)*radius]).some(p=>!pointInLandcover(...p,clipped)))continue;
-      if(trees.some(t=>(t.x-x)**2+(t.z-z)**2<1.3**2)||shrubs.some(s=>(s.x-x)**2+(s.z-z)**2<((radius+s.radius)*.8)**2))continue;
+      if(closeToTree(x,z)||shrubs.some(s=>(s.x-x)**2+(s.z-z)**2<((radius+s.radius)*.8)**2))continue;
       shrubs.push({x,z,y:.035,height:kind==='scrub'?.7+rng()*.6:.45+rng()*.5,radius,seed:rng(),...evidence});n++;
     }
   }

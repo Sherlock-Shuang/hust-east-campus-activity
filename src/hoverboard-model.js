@@ -15,9 +15,9 @@ export function createHoverboardModel(THREE){
   const white=mat('#d4e1df',.43,.16),black=mat('#202a2e',.62,.45),rubber=mat('#20272b',.96,.01),metal=mat('#77878b',.36,.72),copper=mat('#986d49',.46,.63),wood=mat('#b89b70',.60,.06),wireRed=mat('#913d32',.72,.10),battery=mat('#93998a',.74,.12);
   const cyan=mat('#40bed0',.34,.12,{emissive:'#1ccad7',emissiveIntensity:1.5}),display=mat('#183540',.3,.15,{emissive:'#157185',emissiveIntensity:.45});
   function mesh(parent,geometry,material,name,position=[0,0,0],rotation=[0,0,0]){const result=new THREE.Mesh(ownGeometry(geometry),material);result.name=name;result.position.set(...position);result.rotation.set(...(rotation.length===3?rotation:[0,0,0]));result.castShadow=true;result.receiveShadow=true;parent.add(result);return result;}
-  function rounded(parent,size,material,name,pos,rotation=[0,0,0],radius=.025){return mesh(parent,new RoundedBoxGeometry(...size,3,Math.min(radius,...size.map(v=>v*.35))),material,name,pos,rotation);}
+  function rounded(parent,size,material,name,pos,rotation=[0,0,0],radius=.025){return mesh(parent,new RoundedBoxGeometry(...size,Math.max(...size)>.42?2:1,Math.min(radius,...size.map(v=>v*.35))),material,name,pos,rotation);}
   function rod(parent,a,b,r,material,name,r2=r){const va=new THREE.Vector3(...a),vb=new THREE.Vector3(...b),direction=vb.clone().sub(va);const result=mesh(parent,new THREE.CylinderGeometry(r2,r,direction.length(),12),material,name,va.add(vb).multiplyScalar(.5).toArray());result.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize());return result;}
-  function tube(parent,points,r,material,name,closed=false){return mesh(parent,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)),closed),Math.max(12,points.length*3),r,7,closed),material,name);}
+  function tube(parent,points,r,material,name,closed=false){return mesh(parent,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)),closed),Math.min(128,Math.max(12,points.length*3)),r,7,closed),material,name);}
   function ellipsoid(parent,scale,material,name,pos,rotation=[0,0,0]){const g=new THREE.SphereGeometry(1,20,12);g.scale(...scale);return mesh(parent,g,material,name,pos,rotation);}
   const deckY=.42;
   const outline=new THREE.Shape();outline.moveTo(-1.06,0);
@@ -30,7 +30,7 @@ export function createHoverboardModel(THREE){
   mesh(group,deckGeometry,white,'hoverboard-open-white-deck',[0,deckY-.008,0]);
   // The bevel grows 12 mm beyond the source outline. Put the 20 mm diffuser
   // outside that skin; the former centreline on the outline buried the LEDs.
-  const perimeter=outline.getPoints(90);if(perimeter[0].distanceTo(perimeter.at(-1))<1e-6)perimeter.pop();
+  const perimeter=outline.getPoints(18);if(perimeter[0].distanceTo(perimeter.at(-1))<1e-6)perimeter.pop();
   const edgePoints=perimeter.map((p,i)=>{const prev=perimeter[(i+perimeter.length-1)%perimeter.length],next=perimeter[(i+1)%perimeter.length],dx=next.x-prev.x,dz=next.y-prev.y,len=Math.hypot(dx,dz)||1;return[p.x+dz/len*.024,.413,p.y-dx/len*.024];});
   const edgeLight=ownMaterial(new THREE.MeshBasicMaterial({color:'#38cfe1',toneMapped:false}));
   tube(group,edgePoints,.010,edgeLight,'hoverboard-continuous-cyan-edge',true);
@@ -76,9 +76,9 @@ export function createHoverboardModel(THREE){
     const inner={x:clamp(p.x,-.87,.87),z:clamp(p.z,-.30,.30)};
     rod(group,[inner.x,.351,inner.z],[p.x,.351,p.z],.028,black,`hoverboard-short-motor-arm-${i}`);
     for(const axis of[-1,1])rod(group,[p.x+axis*.037,.331,p.z],[p.x+axis*.037,.26,p.z],.008,metal,`hoverboard-motor-mount-${i}-${axis}`);
-    mesh(group,new THREE.CylinderGeometry(.058,.058,.105,24),black,`hoverboard-outboard-motor-${i}`,[p.x,.232,p.z]);
-    mesh(group,new THREE.CylinderGeometry(.068,.068,.025,24),black,`hoverboard-motor-top-cap-${i}`,[p.x,.3,p.z]);
-    mesh(group,new THREE.CylinderGeometry(.064,.060,.03,24),black,`hoverboard-motor-bottom-cap-${i}`,[p.x,.173,p.z]);
+    mesh(group,new THREE.CylinderGeometry(.058,.058,.105,16),black,`hoverboard-outboard-motor-${i}`,[p.x,.232,p.z]);
+    mesh(group,new THREE.CylinderGeometry(.068,.068,.025,16),black,`hoverboard-motor-top-cap-${i}`,[p.x,.3,p.z]);
+    mesh(group,new THREE.CylinderGeometry(.064,.060,.03,16),black,`hoverboard-motor-bottom-cap-${i}`,[p.x,.173,p.z]);
     for(let k=0;k<10;k++){const a=k/10*Math.PI*2;rod(group,[p.x+Math.cos(a)*.058,.204,p.z+Math.sin(a)*.058],[p.x+Math.cos(a)*.058,.271,p.z+Math.sin(a)*.058],.004,copper,`hoverboard-motor-winding-${i}-${k}`);}
     tube(group,[[inner.x,.375,inner.z],[p.x*.96,.392,p.z*.93],[p.x+.03,.33,p.z],[p.x+.033,.282,p.z+.02]],.005,wireRed,`hoverboard-exposed-red-lead-${i}`);
     tube(group,[[inner.x,.367,inner.z+.02],[p.x*.95,.385,p.z*.92],[p.x-.03,.328,p.z],[p.x-.03,.282,p.z+.025]],.005,black,`hoverboard-exposed-black-lead-${i}`);

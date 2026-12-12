@@ -140,8 +140,10 @@ export function createLearningBoardExperience({THREE,scene,camera,canvas,root,ge
       if(disposed)return;
       const distance=camera.position.distanceTo(physical.group.position);
       projected.set(LEARNING_BOARD.x,LEARNING_BOARD.y+4.6,LEARNING_BOARD.z).project(camera);
-      marker.hidden=open||state.paused||state.portalOpen||!state.registered||nearby||distance>600||projected.z>1||projected.z< -1||Math.abs(projected.x)>1||Math.abs(projected.y)>1;
-      marker.style.left=`${(projected.x*.5+.5)*canvas.clientWidth}px`;marker.style.top=`${(-projected.y*.5+.5)*canvas.clientHeight}px`;
+      const hidden=open||state.paused||state.portalOpen||!state.registered||nearby||distance>600||projected.z>1||projected.z< -1||Math.abs(projected.x)>1||Math.abs(projected.y)>1;
+      if(marker.hidden!==hidden)marker.hidden=hidden;
+      if(hidden)return;
+      marker.style.left=`${(projected.x*.5+.5)*100}%`;marker.style.top=`${(-projected.y*.5+.5)*100}%`;
     },
     dispose(){disposed=true;generation++;clearInterval(timer);window.removeEventListener('keydown',escape,true);storeDraft();physical.dispose();marker.remove();prompt.remove();panel.remove();root.classList.remove('has-learning-board');},
   };

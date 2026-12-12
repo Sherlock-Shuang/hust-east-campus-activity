@@ -1,6 +1,6 @@
 import {sampleFloodActorPose} from './campus-flood-actors.js';
 import {planCanteenBoundary,inCanteenOpenForecourt} from './yunyuan-canteen.js';
-import {footprintIntersectsRing} from './yunyuan-parking.js';
+import {createRingFilter} from './yunyuan-parking.js';
 import {streetFootprint} from './street-clearance.js';
 import {createCrossingDetails} from './street-furniture.js';
 import {sampleVehicleContact} from './vehicle-contact.js';
@@ -34,7 +34,8 @@ export function createCommuteScene(THREE,scene,route,simulation,{model,activityP
   // Keep mapped POIs intact; suppress only display instances which now occupy
   // the photo-refined building. A mapped parking centroid is not every bike.
   const reserved=(model?.photoForecourtReservations||[]).map(p=>streetFootprint(p.x,p.z,p.width+.3,p.depth+.3,p.yaw||0));
-  const parking=sourceParking.filter(p=>{const footprint=streetFootprint(p.x,p.z,1.05,2.24,p.yaw||0);return(!boundary||!footprintIntersectsRing(footprint,boundary))&&!reserved.some(r=>footprintIntersectsRing(footprint,r));});
+  const conflicts=createRingFilter(boundary?[boundary,...reserved]:reserved);
+  const parking=sourceParking.filter(p=>!conflicts(streetFootprint(p.x,p.z,1.05,2.24,p.yaw||0)));
   const scooterTransport=createScooterTransport({parking,simulation,onChange:()=>update()});
   group.userData.parkingRefinedBoundaryAvoidance=sourceParking.length-parking.length;
   const dummy=new THREE.Object3D();
@@ -97,6 +98,7 @@ export function createCommuteScene(THREE,scene,route,simulation,{model,activityP
         if(staticBatch)part.mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
       }
       part.selection.update(posed);
+      part.mesh.visible=part.mesh.count>0;
     }
   }
   writeBatch(parkedBatches,scooterTransport.parkedAgents,true);
@@ -153,7 +155,7 @@ export function createCommuteScene(THREE,scene,route,simulation,{model,activityP
   const nearScooters=[],farScooters=[],nearPeople=[],farPeople=[],nearParking=[],farParking=[];
   function partition(item,near,far,capacity=Infinity){
     let target=near;
-    if(lastCamera){const floating=sampleFloodActorPose(item,floodState);sphere.center.set(floating.x,(floating.y||.16)+.9,floating.z);const distanceSq=sphere.center.distanceToSquared(cameraPosition);if(item.contactMode==='independent'){const limit=(Number.isFinite(item.drawDistance)?Math.max(0,item.drawDistance):180)*detailDistanceScale;if(distanceSq>limit*limit)return;}if(!frustum.intersectsSphere(sphere))return;target=distanceSq<detailDistance*detailDistance?near:far;}
+    if(lastCamera){const floating=sampleFloodActorPose(item,floodState);sphere.center.set(floating.x,(floating.y||.16)+.9,floating.z);const distanceSq=sphere.center.distanceToSquared(cameraPosition);if(item.contactMode==='independent'){const limit=(Number.isFinite(item.drawDistance)?Math.max(0,item.drawDistance):180)*detailDistanceScale;if(distanceSq>limit*limit)return;}else if(distanceSq>(320*detailDistanceScale)**2)return;if(!frustum.intersectsSphere(sphere))return;target=distanceSq<detailDistance*detailDistance?near:far;}
     if(target.length<capacity)target.push(item);
   }
   function update(camera){if(disposed)return;if(camera)lastCamera=camera;vegetation.update(lastCamera,{detailDistanceScale});

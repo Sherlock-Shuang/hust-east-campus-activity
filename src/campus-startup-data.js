@@ -1,8 +1,11 @@
 // Shared by the small entry module and the scene: downloads can overlap the
 // scene's JavaScript without downloading successful files again on a retry.
-const MAP_URL='./data/east-campus.geojson';
-const MANIFEST_URL='./data/source-manifest.json';
-const EXTENSION_URL='./data/opto-southeast.geojson';
+// Only production builds supply these content-addressed copies. Keep stable
+// public/data paths for development, independent exports and local tools.
+const dataUrls=typeof __CAMPUS_DATA_URLS__==='undefined'?{}:__CAMPUS_DATA_URLS__;
+const MAP_URL=dataUrls['east-campus.geojson']||'./data/east-campus.geojson';
+const MANIFEST_URL=dataUrls['source-manifest.json']||'./data/source-manifest.json';
+const EXTENSION_URL=dataUrls['opto-southeast.geojson']||'./data/opto-southeast.geojson';
 
 function fallbackManifest(){
   // Matches source-manifest.json. Hand-authored world positions depend on this

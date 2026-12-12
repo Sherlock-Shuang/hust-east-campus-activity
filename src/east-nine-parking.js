@@ -1,6 +1,6 @@
 import {getRoadProfile} from './building-profiles.js';
 import {streetFootprint,createRoadClearance} from './street-clearance.js';
-import {footprintIntersectsRing} from './yunyuan-parking.js';
+import {createRingFilter} from './yunyuan-parking.js';
 
 export const EAST_NINE_PARKING_IDS=Object.freeze(['node/11395860770','node/1186784735','node/1186784614','node/11394531551']);
 const PHOTO='/references/local-campus/east-nine-curtainwall.webp';
@@ -25,6 +25,7 @@ export function createEastNineParking(fc,{frame,geoToLocal,roadSurfaces=[],locat
     return lines.flatMap(line=>line.slice(1).map((c,i)=>{const a=project(line[i]),b=project(c),dx=b.x-a.x,dz=b.z-a.z,l=Math.hypot(dx,dz);return{a,b,sourceId:f.id,width:profile.width,motor:profile.motor,corridor:streetFootprint((a.x+b.x)/2,(a.z+b.z)/2,profile.width+.7,l,Math.atan2(dx,dz))};}));
   });
   const roadBlocked=createRoadClearance({roadSurfaces}),parking=[],occupied=[];
+  const obstructed=createRingFilter(obstacles),crossesRoad=createRingFilter(roads.map(e=>e.corridor)),taken=createRingFilter(occupied);
   for(const [areaIndex,sourceId]of EAST_NINE_PARKING_IDS.entries()){
     const feature=fc.features.find(f=>f.id===sourceId);if(feature?.geometry?.type!=='Point')continue;
     const centre=project(feature.geometry.coordinates);if(locate&&locate(centre).distance>110)continue;
@@ -48,11 +49,11 @@ export function createEastNineParking(fc,{frame,geoToLocal,roadSurfaces=[],locat
         const x=centre.x+tx*along+nx*across,z=centre.z+tz*along+nz*across;
         const footprint=streetFootprint(x,z,1.02,2.08,yaw),reserved=streetFootprint(x,z,1.09,2.15,yaw);
         if(footprint.some(p=>Math.abs((p.x-centre.x)*tx+(p.z-centre.z)*tz)<1.8))continue;
-        if(roadBlocked(x,z,1.02,2.08,yaw)||obstacles.some(r=>footprintIntersectsRing(reserved,r)))continue;
+        if(roadBlocked(x,z,1.02,2.08,yaw)||obstructed(reserved))continue;
         // Check all source roads too, including roads absent from the chosen
         // commute route. Test a full corridor, rather than only bike centres.
-        if(roads.some(e=>footprintIntersectsRing(reserved,e.corridor)))continue;
-        if(occupied.some(r=>footprintIntersectsRing(reserved,r)))continue;
+        if(crossesRoad(reserved))continue;
+        if(taken(reserved))continue;
         const id=91000+areaIndex*401+parking.length*7+slot%3;
         parking.push({id,colorIndex:Math.floor(random(key+6)*8),x,y:.16,z,yaw,steeringAngle:(random(key+7)-.5)*.45,lean:(random(key+8)-.5)*.04,
           sourceId,buildingSourceId:'way/1023544717',sourceParkingCentre:{...centre},sourceRoadId:closest.sourceRoadId,photo:PHOTO,

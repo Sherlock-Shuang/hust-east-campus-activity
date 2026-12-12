@@ -78,7 +78,7 @@ export function planCampusRoadEdges(roads){const iterator=buildCampusRoadEdges(r
 /** A reconstruction layer over the unmodified WGS84 source geometries.
  * Heights, facade divisions and untagged road widths are model estimates, not surveyed data.
  */
-function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,initialPosition={x:0,z:0},getPosition=()=>initialPosition } = {}) {
+function* buildCampus3D(THREE, model, { frame, geoToLocal, prepareMaterials, progressive=false,initialPosition={x:0,z:0},getPosition=()=>initialPosition } = {}) {
   if (!model?.records || !frame || typeof geoToLocal !== 'function') throw new TypeError('Source scene records and an explicit projection are required.');
   const architecture=createArchitecturalMaterials(THREE),surfaces=yield* buildSurfaceMaterials(THREE);
   let forestLayer=null,optoBuilding=null,lifeScienceBuilding=null,disposed=false,decorationActive=true;const detailDisposers=[],facadeJobs=[],dynamicGroups=[];
@@ -86,6 +86,15 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
   group.userData = { units: 'metres', reconstruction: true, terrain: 'flat display datum; no measured terrain' };
   const layers = new Map(), records = new Map(), materials = new Map(), sharedGeometries = new Set(), warnings = [];
   const counts = { buildings: 0, buildingParts: 0, compositeBuildings: 0, roads: 0, bridges: 0, facadeWindows: 0, estimatedHeights: 0, sourceHeights: 0, estimatedRoadWidths: 0, airConditioners:0, slopingRoofs:0 };
+  const bakeCandidates=[], nearDetails=[];
+  function trackNearDetails(root) {
+    root.traverse(mesh=>{
+      if(!mesh.isInstancedMesh||!(/^(window-mullion|wing-window-(jamb|sill)|wing-air-conditioner(-grille)?|east-nine-leafy-hedge)$/.test(mesh.name)))return;
+      mesh.computeBoundingBox();
+      mesh.updateWorldMatrix(true,false);
+      nearDetails.push({mesh,bounds:mesh.boundingBox.clone().applyMatrix4(mesh.matrixWorld)});
+    });
+  }
   const bridgeInfrastructure={barriers:[],walkSurfaces:[]};
   model.bridgeInfrastructure=bridgeInfrastructure;
   const compositeInfrastructure={replacedBuildingIds:[],walkSurfaces:[]};
@@ -111,7 +120,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     const geo = new THREE.ExtrudeGeometry(shapes, { depth: Math.max(.08, height), bevelEnabled: false, steps: 1, curveSegments: 1 });
     applyBuildingUV(geo);
     const mesh = new THREE.Mesh(geo, [solid(roofColor), architecture.wall(wallColor)]); mesh.rotation.x = -Math.PI / 2; mesh.position.y = y;
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.renderOrder = 201; mesh.userData = sourceMeta(r); holder.add(mesh); return mesh;
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.renderOrder = 201; mesh.userData = sourceMeta(r); holder.add(mesh); bakeCandidates.push(mesh); return mesh;
   }
   function contours(shapes) { return shapes.flatMap(s => [{points:s.getPoints(),outer:true}, ...s.holes.map(h => ({points:h.getPoints(),outer:false}))]); }
   function signedArea(ring) { let a = 0; for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; a += p.x * q.y - q.x * p.y; } return a / 2; }
@@ -292,6 +301,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     if (r.id === eastNineId) {
       try {
       const detailed = createEastNineDetails(THREE, r, { ...p, parts }); holder.add(detailed.group || detailed);if(detailed.disposeArchitecturalTextures)detailDisposers.push(detailed.disposeArchitecturalTextures);
+      trackNearDetails(holder);
       holder.traverse(o => { if (o.isMesh || o.isLine || o.isPoints) o.renderOrder = Math.max(201, o.renderOrder || 0); });
       for (const part of parts) records.set(part.id, { ...record, id: part.id, feature: part.feature, profile: profileFeature(part), displayMode: 'east-nine-source-part' });
       record.displayMode = 'east-nine-photo-informed'; continue;
@@ -376,7 +386,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     const m = new THREE.Mesh(g, material); m.userData = meta; m.receiveShadow = true;
     // Piers and rails cast the bridge shadows; the thin double-sided deck
     // receives them without self-shadow banding in the metre-scale scene.
-    m.castShadow = false; m.renderOrder = 200; holder.add(m); return m;
+    m.castShadow = false; m.renderOrder = 200; holder.add(m); bakeCandidates.push(m); return m;
   }
   const roadMaterial = surfaces.asphalt, pathMaterial = surfaces.paving, bridgeMaterial = surfaces.concrete, markingMaterial = surfaces.paint, railMaterial = solid('#b7c3bf', .55, .3);
   const centreMaterial=solid('#c6ad67',.91);
@@ -466,6 +476,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
   const einsteinSquare=createEinsteinSquare(THREE,model,{frame,geoToLocal});
   layer('environment').add(einsteinSquare.group);detailDisposers.push(einsteinSquare.dispose);
   const southAccessPolygons=southPrecinct.plan.walkSurfaces.map(s=>[s.polygon.map(p=>[p.x,p.z])]);
+  prepareMaterials?.(group);
   yield {stage:'林荫与植被'};
   const forestOptions={frame,geoToLocal,surfaces,resident:progressive,photoOpenLawns:lawnPlan.lawns,hardscapeExclusions:[{id:'einstein-square',polygons:einsteinSquare.plan.polygons},{id:'south-canteen-access',polygons:southAccessPolygons},{id:'east-cbd-patio',polygons:commercialStreet.plan.hardscapeExclusions},{id:'opto-access',polygons:optoApproach.forestExclusions},{id:'campus-gates',polygons:campusGates.forestExclusions},{id:'life-science-forecourt',polygons:lifeScienceBuilding?[...lifeScienceBuilding.infrastructure.walkSurfaces.map(s=>[s.polygon.map(p=>[p.x,p.z])]),...lifeScienceBuilding.plan.parking.map(p=>[p.polygon.map(q=>[q.x,q.z])])]:[]}]};
   const forestPlan=yield* buildCampusLandcoverPlan(model,forestOptions);forestOptions.preparedPlan=forestPlan;
@@ -523,6 +534,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     yield {stage:'前场绿化'};
     forecourt=yield* buildEastNineForecourt(THREE,model,{surfaces,existingTrees:forestPlan.trees,heightAt:eastNineGround.heightAt});
     layer('environment').add(forecourt.group);detailDisposers.push(forecourt.dispose);counts.forecourtPlantInstances=forecourt.plan.planting.plants.length;
+    trackNearDetails(forecourt.group);
     if(forecourt.dynamicGroup)dynamicGroups.push(forecourt.dynamicGroup);
     if(progressive){cacheStaticTransforms(forecourt.group);forecourt.dynamicGroup?.traverse(o=>{o.matrixAutoUpdate=true;o.matrixWorldAutoUpdate=true;});}
     yield {stage:'水生植物'};
@@ -575,6 +587,10 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
   function update(camera,{viewportHeight=800,detailDistanceScale=1}={}){
     if(disposed)return;lastCamera=camera;lastUpdateOptions={viewportHeight,detailDistanceScale};
     const detailScale=Number.isFinite(detailDistanceScale)?Math.max(.35,Math.min(1.5,detailDistanceScale)):1;
+    for(const {mesh,bounds} of nearDetails){
+      const limit=185*detailScale+(mesh.visible?16:0);
+      mesh.visible=!camera||bounds.distanceToPoint(camera.position)<limit;
+    }
     if(decorationActive)canteenStreetLife.update(camera,{detailDistanceScale:detailScale});
     forestLayer?.update?.(camera,{detailDistanceScale:detailScale});
     einsteinSquare.update?.(camera);
@@ -610,7 +626,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     geometries.forEach(g => g.dispose()); usedMaterials.forEach(m => m.dispose()); group.removeFromParent();
   }
   function tick(dt,camera){return forecourt?.update?.(dt,camera)||false;}
-  const api={ group, records, counts, layers, warnings, lakeLamps:lakeFurniture.fixtures, streetSurfaces:surfaces, glazing:glassMaterial, roadEdgePlan,canteenStreetLife,
+  const api={ group, bakeCandidates, records, counts, layers, warnings, lakeLamps:lakeFurniture.fixtures, streetSurfaces:surfaces, glazing:glassMaterial, roadEdgePlan,canteenStreetLife,
     lifeSciencePlan:lifeScienceBuilding?.plan,lifeScienceViewpoints:lifeScienceBuilding?.viewpoints,
     optoEntry:optoBuilding?{...optoBuilding.entry,label:'光电信息大楼 · C118 报告厅'}:null,optoEntries:optoBuilding?.entries||[],optoViewpoints:optoBuilding?.viewpoints,optoPhotoViewpoints:optoBuilding?.photoViewpoints,optoApproachPlan:optoApproach.plan,
     gatePlan:campusGates.plan,gateViewpoints:campusGates.viewpoints,

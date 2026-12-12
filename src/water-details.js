@@ -28,10 +28,16 @@ function inWater(x, z, polygons) {
   return polygons.some(rings => inRing(x, z, rings[0]) && !rings.slice(1).some(ring => inRing(x, z, ring)));
 }
 
-function segmentDistance(x, z, a, b) {
-  const dx = b.x - a.x, dz = b.z - a.z;
-  const fraction = clamp(((x - a.x) * dx + (z - a.z) * dz) / Math.max(1e-12, dx * dx + dz * dz), 0, 1);
-  return Math.hypot(x - a.x - dx * fraction, z - a.z - dz * fraction);
+// Build lazily: many callers use only the outline. For the shoreline texture
+// each edge is queried thousands of times, so reuse its projection and bounds.
+function shorelineEdges(polygons) {
+  const edges=[];
+  for(const rings of polygons) for(const ring of rings) for(let i=0;i<ring.length;i++){
+    const {x,z}=ring[i], b=ring[(i+1)%ring.length], dx=b.x-x, dz=b.z-z;
+    edges.push({x,z,dx,dz,length2:Math.max(1e-12,dx*dx+dz*dz),
+      x0:Math.min(x,b.x),x1:Math.max(x,b.x),z0:Math.min(z,b.z),z1:Math.max(z,b.z)});
+  }
+  return edges;
 }
 
 /** Pure source-space representation, also useful for checking preservation of holes. */
@@ -43,13 +49,21 @@ export function waterFootprint(record) {
     minX: Math.min(...points.map(point => point.x)), maxX: Math.max(...points.map(point => point.x)),
     minZ: Math.min(...points.map(point => point.z)), maxZ: Math.max(...points.map(point => point.z)),
   };
+  let edges;
   return {
     polygons, bounds,
     contains: (x, z) => inWater(x, z, polygons),
     distance: (x, z) => {
-      let distance = Infinity;
-      for (const rings of polygons) for (const ring of rings) for (let i = 0; i < ring.length; i++) distance = Math.min(distance, segmentDistance(x, z, ring[i], ring[(i + 1) % ring.length]));
-      return distance;
+      edges ??= shorelineEdges(polygons);
+      let best = Infinity;
+      for (const e of edges) {
+        const bx=Math.max(e.x0-x,0,x-e.x1), bz=Math.max(e.z0-z,0,z-e.z1);
+        if (bx*bx+bz*bz>=best) continue;
+        const px=x-e.x, pz=z-e.z, t=clamp((px*e.dx+pz*e.dz)/e.length2,0,1);
+        const u=px-t*e.dx,v=pz-t*e.dz;
+        best=Math.min(best,u*u+v*v);
+      }
+      return Math.sqrt(best);
     },
   };
 }

@@ -26,6 +26,7 @@ import {campusLandmarkArrival} from './campus-landmark-arrival.js';
 import { createCommuteExperience } from "./commute-experience.js";
 import { mountCampusReferenceAtlas } from './campus-reference-atlas.js';
 import { createCampusSports } from './campus-sports.js';
+import { batchCampusSurfaces } from './campus-static-batches.js';
 import { cacheStaticTransforms } from './render-performance.js';
 import { createSurfaceMaterials, createMorningEnvironment, applyWorldUV } from "./surface-materials.js";
 import {createCampusLighting} from './campus-lighting.js';
@@ -35,7 +36,7 @@ import "./transport-ui.css";
 import { createLiveExperience } from './live-experience.js';
 import { createMobileRenderProfile } from './mobile-render-profile.js';
 import { createPerformanceQuality } from './performance-quality.js';
-import { mountPerformanceUI,readQualityPreference,getQualityStorage } from './performance-ui.js';
+import { mountPerformanceUI,readStartupQuality,getQualityStorage } from './performance-ui.js';
 import {preloadSpiderGeometry} from './spider-model.js';
 import './mobile-controls.css';
 import './performance-ui.css';
@@ -63,7 +64,7 @@ campusMusic.update({paused:document.body.classList.contains('entry-cover-open')}
 // geometry load. No extra multi-megabyte model download or first-pickup build.
 const startupStarted=performance.now(),startupTimings={};
 const frameMetrics=createFrameMetrics();
-const yieldBrowserTask=()=>new Promise(resolve=>setTimeout(resolve,0));
+const yieldBrowserTask=()=>globalThis.scheduler?.yield?.()??new Promise(resolve=>setTimeout(resolve,0));
 // Once walking is available, give input and rendering priority over decoration.
 // A timeout keeps progress moving on busy phones; individual geometry jobs are
 // still synchronous, so this is a scheduling budget, not a hard frame-time cap.
@@ -86,7 +87,7 @@ const gpuTimer=createGpuFrameTimer(renderer,{enabled:new URLSearchParams(locatio
 renderer.info.autoReset=false;
 let lastRenderedAt=NaN,renderCpuAccumulator=0,firstDrawPending=false,lastPasses={};
 let inputObservation=null;
-const performanceQuality=createPerformanceQuality({deviceRatio:devicePixelRatio,handheld:renderProfile.handheld,hardwareConcurrency:navigator.hardwareConcurrency,deviceMemory:navigator.deviceMemory,mode:readQualityPreference()});
+const performanceQuality=createPerformanceQuality({deviceRatio:devicePixelRatio,handheld:renderProfile.handheld,hardwareConcurrency:navigator.hardwareConcurrency,deviceMemory:navigator.deviceMemory,mode:readStartupQuality(),adaptiveManual:true});
 performanceQuality.setViewport(innerWidth,innerHeight);
 let qualityBudget=performanceQuality.budget, appliedBudget=null, lastShadowAt=-Infinity;
 let renderPixelRatio = qualityBudget.pixelRatio;
@@ -748,7 +749,25 @@ async function loadDataset(data, manifest = {}) {
   campusSports=createCampusSports(THREE,model,{surfaces});model.sportsInfrastructure=campusSports.infrastructure;scene.add(campusSports.group);
   const campusStarted=performance.now();
   const initialPosition=getCampusPlayerSpawn(model)||{x:0,z:0};
-  campus = await createCampus3DProgressive(THREE, model, { frame, geoToLocal },{initialPosition,getPosition:()=>commute?.player?.state||initialPosition,signal:campusBuildAbort.signal,yieldTask:yieldBrowserTask,deferDetails:true,backgroundYieldTask:yieldCampusDetailsTask,backgroundBudgetMs:3,onProgress:({stage})=>{if(datasetLoading)$('load-screen').querySelector('small').textContent=stage;needsRender=true;}});
+  // Queue common building shaders while planning the forest and traffic.
+  // compile() submits programs, leaving the driver time to link in parallel.
+  // Skip custom windows and street shaders until their lighting is installed.
+  function prepareMaterials(root){
+    if(graphicsSuspended||!renderer.extensions.has('KHR_parallel_shader_compile'))return;
+    const seen=new Set(),samples=new THREE.Group();
+    root.traverseVisible(o=>{
+      if(!o.isMesh||o.isSkinnedMesh)return;
+      const materials=Array.isArray(o.material)?o.material:[o.material];
+      if(materials.some(m=>!m.isMeshStandardMaterial||m.transparent||m.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile))return;
+      if(materials.every(m=>seen.has(m)))return;
+      for(const m of materials)seen.add(m);
+      // Non-owning list, keep the actual parents and transforms unchanged.
+      samples.children.push(o);
+    });
+    renderer.compile(samples,camera,scene);
+    samples.children.length=0;
+  }
+  campus = await createCampus3DProgressive(THREE, model, { frame, geoToLocal, prepareMaterials },{initialPosition,getPosition:()=>commute?.player?.state||initialPosition,signal:campusBuildAbort.signal,yieldTask:yieldBrowserTask,deferDetails:true,backgroundYieldTask:yieldCampusDetailsTask,backgroundBudgetMs:3,onProgress:({stage})=>{if(datasetLoading)$('load-screen').querySelector('small').textContent=stage;needsRender=true;}});
   campus.canteenStreetLife?.setTimeOfDay(atmosphere.mode);
   startupTimings.campusBuildMs=performance.now()-campusStarted;
   canvas.dataset.campusDetails='preparing';
@@ -761,6 +780,16 @@ async function loadDataset(data, manifest = {}) {
   });
   await yieldBrowserTask();
   scene.add(campus.group);
+  batchCampusSurfaces(THREE,campus.bakeCandidates);
+  // The hidden 2D source layers are immutable, unlike the river surface.
+  // Bypass their recursive matrix traversal during gameplay.
+  for(const name of ['building','poi','road','sports']){
+    const layer=model.layers.get(name);
+    if(!layer)continue;
+    cacheStaticTransforms(layer);
+    const update=layer.updateMatrixWorld;
+    layer.updateMatrixWorld=function(force){if(this.visible)update.call(this,force);};
+  }
   fieldGroupQr=createFieldGroupQr({THREE,scene,model,frame,geoToLocal,host:container,canvas,getPlayer:()=>commute?.player,anisotropy:renderer.capabilities.getMaxAnisotropy(),invalidate:()=>{needsRender=true;}});
   eastNineBuildersPoster=createEastNineBuildersPoster({THREE,scene,model,frame,geoToLocal,host:container,canvas,getPlayer:()=>commute?.player,anisotropy:renderer.capabilities.getMaxAnisotropy(),invalidate:()=>{needsRender=true;}});
   riverTerrain=applyRiverTerrain(THREE,{model,datum,surfaces});
@@ -1083,7 +1112,7 @@ canvas.addEventListener("pointerup", (e) => {
     .intersectObjects([model.group, ...(campus ? [campus.group] : [])], true)
     .map((h) => {
       let o = h.object;
-      let feature = h.object.userData.feature;
+      let feature = h.campusFeature || h.object.userData.feature;
       const instanceId = h.object.userData.instanceFeatureIds?.[h.instanceId];
       if (instanceId) feature = campus?.records.get(instanceId)?.feature;
       while (o) {

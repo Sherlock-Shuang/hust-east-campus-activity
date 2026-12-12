@@ -1,3 +1,4 @@
+import {clipBounds,overlapsBounds} from './clip-bounds.js';
 import polygonClipping from 'polygon-clipping';
 import {applyWorldUV} from './surface-materials.js';
 
@@ -31,13 +32,15 @@ export function applyRiverTerrain(THREE,{model,datum,surfaces}={}){
   let enabled=false,disposed=false;
   const originalWaterY=record?.mesh.position.y,originalOutlineY=record?.outline?.position.y;
   if(record){
-    const river=asPolygons(record.shapes);
+    const river=asPolygons(record.shapes),riverBounds=clipBounds(river);
     if(datum?.isMesh){const cut=createGroundGeometry(THREE,{model,size:datum.geometry.parameters?.width??12000});ownedGeometries.add(cut);edits.push({mesh:datum,original:datum.geometry,cut});}
     // Partially intersecting green/land polygons require a real difference;
     // adding an out-of-bounds Shape.hole would corrupt triangulation.
     for(const r of model.records||[]){
       if(!r.mesh?.isMesh||!r.shapes?.length||!['green','other','sports'].includes(r.category))continue;
-      const polygon=asPolygons(r.shapes),overlap=polygonClipping.intersection(polygon,river),overlapArea=area(overlap);
+      const polygon=asPolygons(r.shapes);
+      if(!overlapsBounds(clipBounds(polygon),riverBounds))continue;
+      const overlap=polygonClipping.intersection(polygon,river),overlapArea=area(overlap);
       if(overlapArea<.0001)continue;
       const difference=polygonClipping.difference(polygon,river),cut=applyWorldUV(new THREE.ShapeGeometry(toShapes(THREE,difference),1),1,'xy');
       ownedGeometries.add(cut);edits.push({mesh:r.mesh,original:r.mesh.geometry,cut});statistics.cutSurfaceIds.push(r.id);statistics.cutArea+=overlapArea;

@@ -59,6 +59,7 @@ export function createPlayerExperience({ THREE, scene, camera, controls, canvas,
   const wake=createPlayerWake(THREE);
   scene.add(models.group,wake.mesh); models.group.visible = false;
   const worldTransport=scooterTransport?createWorldTransport({THREE,scene,model,route,simulation,playerModels:models,groundAt:motion.groundAt,canPlaceMode:motion.canPlaceMode,additionalItems:additionalTransport}):null;
+  worldTransport?.update(0,motion.state);
   const interaction=worldTransport||transportSources?createTransportInteraction({motion,sources:transportSources||[worldTransport,scooterTransport],notify,onChange:mode=>{if(mode==='scooter')models.setScooterAppearance(interaction.mounted.item.appearance);enter(mode,true);}}):null;
   const keys = new Set(), held = new Set(), pulses = new Map(), listeners = [];
   const mobileHeld=new Set();let mobileControls=null,waterControls=null,mobileAxes={forward:0,sideways:0},preferencesUI=null;

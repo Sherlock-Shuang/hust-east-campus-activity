@@ -17,6 +17,33 @@ export function footprintIntersectsRing(footprint,ring){
   return footprint.some((a,i)=>ring.some((b,j)=>intersects(a,footprint[(i+1)%footprint.length],b,ring[(j+1)%ring.length])));
 }
 
+// Local to one plan. Rings stay fixed but new parking spaces are appended as
+// they are accepted. Bounds only reject disjoint candidates, including holes
+// and touching edges still uses the exact polygon test above.
+export function planBounds(ring){
+  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+  for(const {x,z} of ring){
+    x0=Math.min(x0,x); z0=Math.min(z0,z); x1=Math.max(x1,x); z1=Math.max(z1,z);
+  }
+  return {x0,z0,x1,z1};
+}
+export function nearBounds(p,b,pad=0){
+  return p.x>=b.x0-pad&&p.x<=b.x1+pad&&p.z>=b.z0-pad&&p.z<=b.z1+pad;
+}
+export function createRingFilter(rings){
+  const bounds=[];
+  return footprint=>{
+    while(bounds.length<rings.length)bounds.push(planBounds(rings[bounds.length]));
+    const q=planBounds(footprint);
+    for(let i=0;i<rings.length;i++){
+      const b=bounds[i];
+      if(q.x0>b.x1+1e-7||b.x0>q.x1+1e-7||q.z0>b.z1+1e-7||b.z0>q.z1+1e-7)continue;
+      if(footprintIntersectsRing(footprint,rings[i]))return true;
+    }
+    return false;
+  };
+}
+
 /** Photo-observed parking distribution beside the source canteen frontage.
  * This is deliberately separate from mapped amenity=bicycle_parking objects.
  * A small display population does not claim the photo's time or a live count.
@@ -29,6 +56,7 @@ export function createYunyuanPhotoParking(fc,route,{frame,geoToLocal}){
   const obstacles=fc.features.filter(f=>['building','water'].includes(f.properties?.category)&&f.geometry?.type==='Polygon').map(f=>f.geometry.coordinates[0].map(project));
   const obstructsRoad=createRoadClearance(route),parking=[];
   const occupied=(route.parkingPlaces||[]).map(p=>streetFootprint(p.x,p.z,VEHICLE_WIDTH+CLEARANCE,VEHICLE_LENGTH+CLEARANCE,p.yaw??0));
+  const obstructed=createRingFilter(obstacles),taken=createRingFilter(occupied);
   for(let edgeIndex=0;edgeIndex<ring.length;edgeIndex++){
     const a=ring[edgeIndex],b=ring[(edgeIndex+1)%ring.length],length=Math.hypot(b.x-a.x,b.z-a.z),tx=(b.x-a.x)/length,tz=(b.z-a.z)/length,nx=tz*sign,nz=-tx*sign;
     if(length<14||!(nx>.6||nz>.6))continue;
@@ -59,8 +87,8 @@ export function createYunyuanPhotoParking(fc,route,{frame,geoToLocal}){
           const projections=reserved.map(p=>(p.x-a.x)*tx+(p.z-a.z)*tz);
           if(Math.min(...projections)<lo||Math.max(...projections)>hi)continue;
           if(Math.min(...reserved.map(p=>(p.x-a.x)*nx+(p.z-a.z)*nz))<2.95)continue;
-          if(obstructsRoad(x,z,VEHICLE_WIDTH,VEHICLE_LENGTH,yaw)||obstacles.some(r=>footprintIntersectsRing(footprint,r)))continue;
-          if(occupied.some(r=>footprintIntersectsRing(reserved,r))||(route.roadsideTrees||[]).some(p=>Math.hypot(p.x-x,p.z-z)<1.6))continue;
+          if(obstructsRoad(x,z,VEHICLE_WIDTH,VEHICLE_LENGTH,yaw)||obstructed(footprint))continue;
+          if(taken(reserved)||(route.roadsideTrees||[]).some(p=>Math.hypot(p.x-x,p.z-z)<1.6))continue;
           const index=parking.length;
           parking.push({id:80000+index*7+Math.floor(random(key+6)*3),colorIndex:Math.floor(random(key+7)*8),x,y:.16,z,yaw,
             steeringAngle:(random(key+8)-.5)*.38,lean:(random(key+9)-.5)*.045,
