@@ -16,6 +16,8 @@ export function createPlayerClothingDetails(THREE,{palette,ownGeometry,ownMateri
   for(const [name,roughness,bumpScale] of [['coat',.89,.0011],['pants',.94,.0007],['bag',.82,.0009]]){
     const material=ownMaterial(palette[name].clone());material.name=`player-walking-${name}-fabric`;material.roughness=roughness;material.bumpMap=weave;material.bumpScale=bumpScale;materials[name]=material;
   }
+  for(const name of ['skin','hair','rubber','sole'])materials[name]=ownMaterial(palette[name].clone());
+  for(const material of Object.values(materials)){material.color.set('#ffffff');material.vertexColors=true;}
   const trim=ownMaterial(new THREE.MeshStandardMaterial({name:'player-jacket-seams',color:'#264d4c',roughness:.93}));
   const hardware=ownMaterial(new THREE.MeshStandardMaterial({name:'player-small-hardware',color:'#8d9d97',roughness:.45,metalness:.55}));
   const stitching=ownMaterial(new THREE.MeshStandardMaterial({name:'player-bag-stitching',color:'#99714d',roughness:.96}));
@@ -26,7 +28,7 @@ export function createPlayerClothingDetails(THREE,{palette,ownGeometry,ownMateri
     const curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
     const path=project?new THREE.Curve():curve;
     if(project)path.getPoint=(t,target=new THREE.Vector3())=>{const p=curve.getPoint(t);return target.fromArray(project(p.x,p.y));};
-    add(anchor,material,new THREE.TubeGeometry(path,Math.max(3,points.length*(project?4:3)),radius,5,false));
+    add(anchor,material,new THREE.TubeGeometry(path,Math.max(1,project?points.length*3:points.length-1),radius,4,false));
   }
   function box(anchor,material,size,position){const g=new THREE.BoxGeometry(...size);g.translate(...position);add(anchor,material,g);}
   // Follow the actual faceted loft, not the largest ellipse thickness. A seam
@@ -43,23 +45,22 @@ export function createPlayerClothingDetails(THREE,{palette,ownGeometry,ownMateri
     return[x,y,z+(back?.001:-.001)];
   }
   const jacket=[[.875,.141,.10,.20],[.94,.148,.108,.175],[1.08,.158,.12,.133],[1.23,.177,.125,.09],[1.30,.186,.113,.072],[1.345,.158,.087,.062],[1.368,.104,.063,.058],[1.385,.058,.052,.052]];
-  const bag=[[.98,.105,.05,.30],[1.04,.143,.067,.30],[1.24,.134,.063,.265],[1.30,.09,.04,.24]];
-  const jacketPoint=(x,y)=>surface(jacket,14,x,y),bagPoint=(x,y)=>surface(bag,12,x,y,true);
+  const jacketPoint=(x,y)=>surface(jacket,14,x,y),bagPoint=(x,y)=>[x,y,.29+.0685/Math.cos(.175)-(y-1.146)*Math.tan(.175)];
   const zipper=[.94,1.08,1.23,1.30,1.345].map(y=>jacketPoint(0,y));
   line('torso',trim,zipper,.0022,jacketPoint);
-  for(let i=0;i<22;i++){
-    const t=i/21*(zipper.length-1),j=Math.min(zipper.length-2,Math.floor(t)),a=zipper[j],b=zipper[j+1],f=t-j;
+  for(let i=0;i<10;i++){
+    const t=i/9*(zipper.length-1),j=Math.min(zipper.length-2,Math.floor(t)),a=zipper[j],b=zipper[j+1],f=t-j;
     box('torso',hardware,[.005,.002,.0015],[0,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f-.001]);
   }
   box('torso',hardware,[.008,.019,.002],jacketPoint(.004,1.315));
   for(const side of [-1,1]){
     line('torso',trim,[[side*.058,1.365],[side*.066,1.337],[side*.025,1.315]].map(([x,y])=>jacketPoint(x,y)),.0016,jacketPoint);
     line('torso',trim,[[side*.07,.985],[side*.11,1.045],[side*.125,1.08]].map(([x,y])=>jacketPoint(x,y)),.0018,jacketPoint);
-    line('torso',stitching,[[side*.105,1.045],[side*.112,1.13],[side*.105,1.24],[side*.069,1.278]].map(([x,y])=>bagPoint(x,y)),.0009,bagPoint);
+    line('torso',stitching,[[side*.078,1.145],[side*.078,1.185],[side*.078,1.230],[side*.069,1.249]].map(([x,y])=>bagPoint(x,y)),.0009,bagPoint);
   }
-  line('torso',stitching,[[-.067,1.278],[0,1.292],[.067,1.278]].map(([x,y])=>bagPoint(x,y)),.0009,bagPoint);
-  line('torso',stitching,[[-.065,1.113,.384],[.065,1.113,.384]],.0009);
-  box('torso',hardware,[.009,.016,.002],[.060,1.107,.384]);
+  line('torso',stitching,[[-.067,1.256],[0,1.261],[.067,1.256]].map(([x,y])=>bagPoint(x,y)),.0009,bagPoint);
+  line('torso',stitching,[[-.065,1.097,.392],[.065,1.097,.392]],.0009);
+  box('torso',hardware,[.009,.016,.002],[.060,1.107,.393]);
   for(const side of ['L','R']){
     const anchor=`ankle${side}`;
     // Shoe geometry is authored around its ankle anchor. Low-profile laces

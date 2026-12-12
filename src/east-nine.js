@@ -57,6 +57,7 @@ export function createEastNineDetails(THREE, record, profile = {}) {
     vent:new THREE.MeshStandardMaterial({color:'#a9afa5',roughness:.85,side:THREE.DoubleSide}),
     gold:new THREE.MeshStandardMaterial({color:'#bf9e54',roughness:.45,metalness:.35,side:THREE.DoubleSide}),
   };
+  for(const m of [mats.bandSilver,mats.bandCool,mats.bandPale,mats.bandShade,mats.bandOpen,mats.glass,mats.glassDark])m.userData.campusWindows=true;
   const boxGeometry=new THREE.BoxGeometry(1,1,1),columnGeometry=new THREE.CylinderGeometry(1,1,1,24);
   const batches=new Map(),dummy=new THREE.Object3D();
   function metadata(component,source=record,extra={}){return {...group.userData,feature:source.feature,featureId:source.id,component,...extra};}

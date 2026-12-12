@@ -2,14 +2,29 @@
 // preference, independent of the host's shared activity stage or pause state.
 export const ATMOSPHERE_STORAGE_KEY='campus-time-of-day-v1';
 export const ATMOSPHERE_PRESETS=Object.freeze({
-  day:Object.freeze({key:'day',label:'林间日光',zenith:'#608eb8',middle:'#afcbd9',horizon:'#e2e7e6',ground:'#abb1a6',cloud:'#f6f4eb',cloudShade:'#a0b4c0',cloudAmount:.28,disc:'#fff7e4',discRadius:.009,halo:.12,night:0,stars:0,sun:'#fff2df',sunIntensity:2.55,hemisphere:'#d9e8f3',hemisphereGround:'#7c806c',hemisphereIntensity:.96,exposure:1.01,environmentIntensity:.50,fog:'#cbd7d8',fogNear:430,fogFar:2900,offset:Object.freeze([650,620,420])}),
-  sunset:Object.freeze({key:'sunset',label:'夕阳晚霞',zenith:'#344778',middle:'#b493b5',horizon:'#ffbd88',ground:'#b3a1a6',cloud:'#ffd0a3',cloudShade:'#8a7899',cloudAmount:.66,disc:'#fff0be',discRadius:.013,halo:.38,night:0,stars:0,sun:'#ffd096',sunIntensity:2.3,hemisphere:'#e9bed0',hemisphereGround:'#6e606d',hemisphereIntensity:.88,exposure:1.03,environmentIntensity:.29,fog:'#ccb1b3',fogNear:330,fogFar:2600,offset:Object.freeze([-820,145,260])}),
-  night:Object.freeze({key:'night',label:'月下校园',zenith:'#071229',middle:'#1a3152',horizon:'#506479',ground:'#17283c',cloud:'#627587',cloudShade:'#172841',cloudAmount:.19,disc:'#dbe6eb',discRadius:.0068,halo:.06,night:1,stars:.53,sun:'#bdcedf',sunIntensity:.63,hemisphere:'#93aeca',hemisphereGround:'#394a62',hemisphereIntensity:.52,exposure:.96,environmentIntensity:.13,fog:'#253d55',fogNear:260,fogFar:2250,offset:Object.freeze([420,610,-480])}),
+  day:Object.freeze({key:'day',label:'林间日光',zenith:'#266bb9',middle:'#77bae9',horizon:'#f9edda',ground:'#b6c9cc',cloud:'#fffcf1',cloudShade:'#9cb8d5',cloudAmount:.88,disc:'#fff7e4',discRadius:.009,halo:.12,night:0,stars:0,sun:'#fff2df',sunIntensity:2.92,hemisphere:'#e0edff',hemisphereGround:'#98977f',hemisphereIntensity:1.13,exposure:1.04,environmentIntensity:.56,fog:'#b3cfdf',fogNear:54,fogFar:1120,offset:Object.freeze([650,620,420])}),
+  sunset:Object.freeze({key:'sunset',label:'夕阳晚霞',zenith:'#253572',middle:'#a078a7',horizon:'#ffad6c',ground:'#ceb6be',cloud:'#ffbc87',cloudShade:'#875380',cloudAmount:.95,disc:'#fffadd',discRadius:.021,halo:.57,night:0,stars:0,sun:'#ffb472',sunIntensity:3.12,hemisphere:'#ebcbde',hemisphereGround:'#957f82',hemisphereIntensity:1.05,exposure:1.08,environmentIntensity:.36,fog:'#e5ad9f',fogNear:42,fogFar:835,offset:Object.freeze([-820,145,260])}),
+  night:Object.freeze({key:'night',label:'月下校园',zenith:'#040c25',middle:'#162e65',horizon:'#796782',ground:'#1d334b',cloud:'#798ac5',cloudShade:'#273065',cloudAmount:.34,disc:'#f2faff',discRadius:.013,halo:.065,night:1,stars:.86,sun:'#bdcedf',sunIntensity:.63,hemisphere:'#93aeca',hemisphereGround:'#394a62',hemisphereIntensity:.64,exposure:1.02,environmentIntensity:.15,fog:'#344873',fogNear:46,fogFar:830,offset:Object.freeze([420,610,-480])}),
 });
 const hasMode=mode=>Object.hasOwn(ATMOSPHERE_PRESETS,mode);
 function defaultStorage(){try{return globalThis.localStorage;}catch{return null;}}
 export function readAtmospherePreference(storage=defaultStorage()){
   try{const value=storage?.getItem(ATMOSPHERE_STORAGE_KEY);return hasMode(value)?value:'day';}catch{return'day';}
+}
+// A small tile of filtered random samples gives the billows fine structure
+// with bounded work at mobile resolutions and no large sky asset to load.
+function cloudTexture(T){
+  let seed=64931;
+  const pixels=new Uint8Array(128*128);
+  for(let i=0;i<pixels.length;i++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    pixels[i]=seed>>>24;
+  }
+  const map=new T.DataTexture(pixels,128,128,T.RedFormat);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.generateMipmaps=true;
+  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.needsUpdate=true;
+  return map;
 }
 const vertexShader=`
 varying vec3 vDirection;
@@ -19,12 +34,21 @@ void main(){
  gl_Position=clip.xyww;
 }`;
 const fragmentShader=`
+uniform sampler2D uWeather;
 uniform vec3 uZenith,uMiddle,uHorizon,uGround,uCloud,uCloudShade,uDisc,uDirection;
 uniform float uCloudAmount,uDiscRadius,uHalo,uNight,uStars;
 varying vec3 vDirection;
 float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise21(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1)),f.x),f.y);}
-float cloudNoise(vec2 p){return noise21(p)*.58+noise21(p*2.13+vec2(5.4,1.3))*.28+noise21(p*4.27+vec2(1.5,8.3))*.14;}
+float field(vec2 p){return texture2D(uWeather,p/128.).r;}
+float clouds(vec2 p){
+ mat2 turn=mat2(1.67,1.25,-1.25,1.67);
+ float n=.47*field(p);
+ p=turn*p+8.3;n+=.265*field(p);
+ p=turn*p+1.7;n+=.15*field(p);
+ p=turn*p+13.5;n+=.08*field(p);
+ return n+.035*field(turn*p);
+}
 void main(){
  vec3 d=normalize(vDirection);float elevation=max(0.0,d.y);
  // Horizon afterglow remains visible even when looking away from the sun.
@@ -34,22 +58,40 @@ void main(){
  float angle=acos(clamp(dot(d,uDirection),-1.0,1.0));
  float glow=exp(-angle*angle/(.05+uHalo*.22))*uHalo;
  color=mix(color,uDisc,glow);
- // Static, seamless direction-space clouds. No texture fetches, no full-screen
- // postprocessing, and no time animation that would keep an idle view drawing.
- vec2 p=vec2(d.x*4.0+d.z*2.7,d.y*15.0+d.z*.8);
- float density=cloudNoise(p),wisps=noise21(p*vec2(2.0,.57)+vec2(6.0,2.0));
- float cloud=smoothstep(.48,.79,density*.80+wisps*.20)*uCloudAmount;
- cloud*=smoothstep(.025,.13,d.y)*(1.0-smoothstep(.72,.94,d.y));
- vec3 cloudColor=mix(uCloudShade,uCloud,smoothstep(.47,.77,density));
+ // Ray / curved cloud-deck intersection. The same world direction is
+ // sampled on both sides of the panorama seam and in reflected views.
+ float lowSun=smoothstep(.24,.5,uHalo);
+ vec2 p=d.xz*(4.8/(.081+elevation));
+ p*=mix(vec2(1.,1.35),vec2(.76,1.72),lowSun);
+ vec2 drift=vec2(field(p*.46),field(p*.42+19.7))-.5;
+ p+=drift*1.25;
+ float mass=clouds(p);
+ float cloud=smoothstep(.46,.636,mass)*uCloudAmount*smoothstep(.016,.105,d.y);
+ float shade=field(p*.79+uDirection.xz*.56)*.33+mass*.72;
+ float edge=1.-smoothstep(.47,.61,mass);
+ float lit=clamp(smoothstep(.37,.72,shade)+edge*.43,0.,1.);
+ vec3 cloudColor=mix(uCloudShade,uCloud,lit);
+ float backlit=exp(-angle*angle*5.);
+ cloudColor=mix(cloudColor,uDisc,backlit*(.19+edge*.71)*(1.-uNight));
  color=mix(color,cloudColor,cloud);
+ // Sunlit vapour and narrow aureole, retained through thin cloud.
+ float air=exp(-elevation*7.)*lowSun;
+ color+=vec3(.29,.082,.024)*air;
+ color=mix(color,uDisc,clamp((.20*exp(-angle*10.)+.61*exp(-angle*32.))*(.28+lowSun)*(1.-.45*cloud),0.,1.));
+ // Distant hazy relief only on the sky. Never creates a physical landmark.
+ float ridge=field(d.xz*13.)*.022+field(d.xz*45.)*.006;
+ float haze=1.-smoothstep(ridge-.004,ridge+.003,d.y);
+ color=mix(color,mix(uGround,uMiddle,.38),.46*haze);
+ color=mix(color,vec3(.99,.585,.32),lowSun*backlit*.16);
+
  float disc=1.0-smoothstep(uDiscRadius*.88,uDiscRadius*1.12,angle);
  // A quiet, cratered moon; star cells use a sparse deterministic hash.
  if(uNight>.5){
   float craters=noise21(d.xz*330.0+vec2(3.7,9.0))*.16;
   color=mix(color,uDisc*(1.0-craters),disc);
-  vec2 stars=vec2(atan(d.z,d.x),asin(clamp(d.y,-1.0,1.0)))*vec2(78.0,92.0);
+  vec2 stars=vec2(atan(d.z,d.x),asin(clamp(d.y,-1.0,1.0)))*vec2(94.0,112.0);
   vec2 cell=floor(stars),f=fract(stars)-.5;
-  float selected=step(.986,hash21(cell)),radius=.035+.042*hash21(cell+vec2(4,8));
+  float selected=step(.974,hash21(cell)),radius=.027+.045*hash21(cell+vec2(4,8));
   float star=(1.0-smoothstep(radius,radius+.05,length(f)))*selected;
   color+=vec3(.77,.84,1.0)*star*uStars*smoothstep(.08,.42,d.y)*(1.0-cloud);
  }else{color=mix(color,uDisc,disc*(1.0-cloud*.45));}
@@ -62,10 +104,10 @@ void main(){
 export function createCampusAtmosphere({THREE,scene,renderer,hemisphere,sun,sunOffset,daylight,storage=defaultStorage(),onChange=()=>{},invalidate=()=>{}}={}){
   if(!THREE||!scene||!renderer||!hemisphere||!sun||!sunOffset)throw new TypeError('Campus atmosphere needs the existing scene and lighting.');
   const original={background:scene.background,exposure:renderer.toneMappingExposure,environmentIntensity:scene.environmentIntensity,sunColor:sun.color.clone(),sunIntensity:sun.intensity,sunPosition:sun.position.clone(),offset:sunOffset.clone(),hemiColor:hemisphere.color.clone(),hemiGround:hemisphere.groundColor.clone(),hemiIntensity:hemisphere.intensity,fog:scene.fog,fogColor:scene.fog?.color?.clone(),fogNear:scene.fog?.near,fogFar:scene.fog?.far};
-  const uniforms={};for(const key of ['Zenith','Middle','Horizon','Ground','Cloud','CloudShade','Disc'])uniforms['u'+key]={value:new THREE.Color()};
+  const weather=cloudTexture(THREE),uniforms={uWeather:{value:weather}};for(const key of ['Zenith','Middle','Horizon','Ground','Cloud','CloudShade','Disc'])uniforms['u'+key]={value:new THREE.Color()};
   uniforms.uDirection={value:new THREE.Vector3()};for(const key of ['CloudAmount','DiscRadius','Halo','Night','Stars'])uniforms['u'+key]={value:0};
-  const geometry=new THREE.SphereGeometry(5000,32,16),material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,side:THREE.BackSide,depthWrite:false,depthTest:false,fog:false,toneMapped:false});
-  const sky=new THREE.Mesh(geometry,material);sky.name='campus-time-sky';sky.frustumCulled=false;sky.renderOrder=-1000;sky.userData={component:'campus-atmosphere',excludeFromCampusExport:true,drawCalls:1,extraLights:0};scene.add(sky);scene.background=null;
+  const geometry=new THREE.SphereGeometry(5000,32,16),material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,side:THREE.BackSide,depthWrite:false,depthTest:true,fog:false,toneMapped:false});
+  const sky=new THREE.Mesh(geometry,material);sky.name='campus-time-sky';sky.frustumCulled=false;sky.renderOrder=450;sky.userData={component:'campus-atmosphere',excludeFromCampusExport:true,drawCalls:1,extraLights:0};scene.add(sky);scene.background=null;
   const listeners=new Set();let mode=readAtmospherePreference(storage),disposed=false,lastFog=null;
   function apply(){
     const p=ATMOSPHERE_PRESETS[mode];
@@ -85,7 +127,7 @@ export function createCampusAtmosphere({THREE,scene,renderer,hemisphere,sun,sunO
     const immersion=scene.fog?.name==='campus-tsunami-immersion';sky.visible=!immersion;
     if(immersion){lastFog=null;return false;}
     const p=ATMOSPHERE_PRESETS[mode],fog=scene.fog;
-    if(fog?.isFog){if(lastFog!==fog){fog.color.set(p.fog);lastFog=fog;}fog.near=p.fogNear+overviewLift*.9;fog.far=p.fogFar+overviewLift*1.3;}
+    if(fog?.isFog){if(lastFog!==fog){fog.color.set(p.fog);lastFog=fog;}fog.near=p.fogNear+overviewLift*.95;fog.far=p.fogFar+overviewLift*2.35;}
     return false;
   }
   function setMode(next,{persist=true}={}){
@@ -96,7 +138,7 @@ export function createCampusAtmosphere({THREE,scene,renderer,hemisphere,sun,sunO
   apply();
   return{sky,setMode,update,get mode(){return mode;},get preset(){return ATMOSPHERE_PRESETS[mode];},subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
     getDiagnostics(){return{mode,drawCalls:1,triangles:geometry.index.count/3,extraLights:0,disposed};},
-    dispose(){if(disposed)return;disposed=true;listeners.clear();sky.removeFromParent();geometry.dispose();material.dispose();scene.background=original.background;renderer.toneMappingExposure=original.exposure;scene.environmentIntensity=original.environmentIntensity;sunOffset.copy(original.offset);sun.position.copy(original.sunPosition);sun.color.copy(original.sunColor);sun.intensity=original.sunIntensity;hemisphere.color.copy(original.hemiColor);hemisphere.groundColor.copy(original.hemiGround);hemisphere.intensity=original.hemiIntensity;if(original.fog?.isFog){original.fog.color.copy(original.fogColor);original.fog.near=original.fogNear;original.fog.far=original.fogFar;}}
+    dispose(){if(disposed)return;disposed=true;listeners.clear();sky.removeFromParent();geometry.dispose();material.dispose();weather.dispose();scene.background=original.background;renderer.toneMappingExposure=original.exposure;scene.environmentIntensity=original.environmentIntensity;sunOffset.copy(original.offset);sun.position.copy(original.sunPosition);sun.color.copy(original.sunColor);sun.intensity=original.sunIntensity;hemisphere.color.copy(original.hemiColor);hemisphere.groundColor.copy(original.hemiGround);hemisphere.intensity=original.hemiIntensity;if(original.fog?.isFog){original.fog.color.copy(original.fogColor);original.fog.near=original.fogNear;original.fog.far=original.fogFar;}}
   };
 }
 

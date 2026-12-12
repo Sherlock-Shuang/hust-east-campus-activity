@@ -55,7 +55,7 @@ function sprayGeometry(THREE,clumps,{random,count,folded=false,scale=1}={}){
     // No spray faces the camera, so looking up into a tree retains its depth.
     rotation.setFromEuler(new THREE.Euler(n%3===0?Math.PI*.5+(random()-.5)*.45:(random()-.5)*2.5,random()*Math.PI*2,(random()-.5)*1.8));
     matrix.compose(new THREE.Vector3(c.x+Math.cos(a)*c.rx*r,c.y+dy,c.z+Math.sin(a)*c.rz*r),rotation,new THREE.Vector3(c.rx*2.05*scale,c.ry*1.8*scale,1));
-    tint.setHSL(.245+random()*.045,.37+random()*.14,.235+random()*.075+(dy/c.ry)*.025,THREE.SRGBColorSpace);
+    tint.setHSL(.218+random()*.065,.36+random()*.16,.278+random()*.097+(dy/c.ry)*.052,THREE.SRGBColorSpace);
     for(const face of faces)for(const index of face){const p=corners[index],v=new THREE.Vector3(...p).applyMatrix4(matrix);positions.push(v.x,v.y,v.z);colors.push(tint.r,tint.g,tint.b);uvs.push(p[0]+.5,p[1]+.5);}
   }
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));g.computeVertexNormals();
@@ -96,6 +96,18 @@ export function* buildTreeLayer(THREE, trees, {name='photo-informed-trees',detai
   // preserve close silhouettes. This cuts near-crown triangles by over 75%.
   const leafCount=detail==='forest'?240:420,sprayCount=detail==='forest'?120:160,variantCount=6,farLeafCount=64;
   const distantFoliage=own(new THREE.MeshStandardMaterial({color:'#ffffff',map:canopyTexture,alphaTest:.43,alphaToCoverage:false,roughness:.92,side:THREE.DoubleSide,vertexColors:true}));
+  // Thin, backlit foliage transmits some of the existing key light. Keep
+  // the response in linear space so the canopy also goes dark at night.
+  for(const m of [foliage,distantFoliage]){
+    m.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`#if NUM_DIR_LIGHTS > 0
+        float through=pow(max(0.,dot(normalize(-vViewPosition),directionalLights[0].direction)),3.);
+        outgoingLight+=diffuseColor.rgb*directionalLights[0].color*vec3(.88,.75,.30)*(.12+.45*through);
+        #endif
+        #include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey=()=> 'campus-broadleaf-transmission-v1';
+  }
   for(let variant=0;variant<variantCount;variant++) {
     yield {stage:`树冠形态 ${variant+1}/${variantCount}`};
     const random=randomFrom(17339+variant*7717),branches=[],painted=[],distantBranches=[];
@@ -182,7 +194,11 @@ export function* buildTreeLayer(THREE, trees, {name='photo-informed-trees',detai
       mesh.userData={...group.userData,part:part.part,variant:v,instanceFeatureIds:samples.map(p=>p.featureId||p.sourceRoadId||null)};mesh.raycast=()=>{};
       const matrices=[],tints=[];samples.forEach((tree,i)=>{const seed=Number.isFinite(tree.seed)?tree.seed:(tree.index*.6180339)%1,h=tree.height||9,shape=modelBounds[v],spread=(tree.radius||h*.36)/shape.radius;
         transform.position.set(tree.x,tree.y||.1,tree.z);transform.rotation.set(0,seed*Math.PI*2,0);transform.scale.set(spread,h/shape.height,spread);transform.updateMatrix();if(!resident)mesh.setMatrixAt(i,transform.matrix);matrices.push(transform.matrix.clone());
-        color.setHSL(.08,.015,.83+(seed-.5)*.16);if(!resident)mesh.setColorAt(i,color);tints.push(color.clone());
+        color.setHSL(.08,.015,.83+(seed-.5)*.16);
+        if(part.material===foliage||part.material===distantFoliage){
+          color.setRGB(.85+.24*seed,.92+.07*seed,.79+.16*seed);
+          if(seed>.84)color.setRGB(1.34,.97,.64);
+        }if(!resident)mesh.setColorAt(i,color);tints.push(color.clone());
       });
       const ids=samples.map(p=>p.featureId||p.sourceRoadId||null),batch={mesh,samples,matrices,tints,variant:v,lod:part.part==='horizon-canopy'?'horizon':part.part.endsWith('distant')?'far':'near'};
       if(resident){

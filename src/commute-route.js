@@ -264,6 +264,27 @@ export function createCommuteRoute(fc,{frame,geoToLocal,dormId=DORM,startAccess=
     }
   }
   const photoInferredParking=createYunyuanPhotoParking(fc,{roadSurfaces,parkingPlaces,roadsideTrees},{frame,geoToLocal});
+  // The main avenue has a parallel path. The original single offset fell
+  // inside it and rejected nearly the entire row. Probe the outer verge too.
+  // Do not move existing tree, parking, route, crossing or bridge positions.
+  const vergeParking=parkingPlaces.concat(photoInferredParking);
+  const sportsRings=fc.features.filter(f=>f.properties?.category==='sports'&&f.geometry?.type==='Polygon').map(f=>f.geometry.coordinates[0].map(project));
+  for(let s=19.5;s<dismountProgress-10;s+=7.5){
+    const seg=segments.find(g=>s>=g.startProgress&&s<=g.endProgress);
+    if(!seg||seg.bridge||seg.mode!=='ride'||surfaceElevation(s)>.05||seg.width<5)continue;
+    const p=sourcePose(s),dx=(seg.to.x-seg.from.x)/seg.length,dz=(seg.to.z-seg.from.z)/seg.length;
+    for(const side of [-1,1]){
+      for(const setback of seg.width>=16?[1.7,3.8,5.9,8.2]:[1.65]){
+        const offset=side*(seg.width/2+setback),candidate={x:p.x-dz*offset,z:p.z+dx*offset};
+        if(junctions.some(j=>distance(j,candidate)<12)||roadsideTrees.some(t=>distance(t,candidate)<7)||
+           vergeParking.some(v=>distance(v,candidate)<2.5)||sportsRings.some(r=>inside(candidate,r))||!clear(candidate)||nearObstacle(candidate))continue;
+        const h=9.5+1.1*Math.sin(s*3.831+side);
+        roadsideTrees.push({...candidate,y:.10,height:h,radius:h*.39,sourceRoadId:seg.sourceId,
+          positionEvidence:'inferred outer verge with source-road clearance',verge:true});
+        break;
+      }
+    }
+  }
   warnings.push(`Start is on the selected ${startAccess} source public road beside ${dormName}; it is not a surveyed dormitory entrance.`);
   if(destination==='a-north')warnings.push('The final source pedestrian crossing, steps and footway are walked after dismounting.');
   else warnings.push('Arrival is on the mapped lakeside carriageway beside the B/C bicycle parking POI; the parking driveway and building doorway have not been surveyed.');

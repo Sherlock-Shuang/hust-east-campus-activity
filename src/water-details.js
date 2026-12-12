@@ -59,8 +59,22 @@ export function createWaterDetails(THREE, { records = [], shoreline = true, text
   group.name = '水域 · 源岸线内的湿润接触带';
   group.userData = { basis: 'Source water polygons; inferred shallow colour, centimetre-scale wet sediment and wave appearance', units: 'metres', measured: false };
   const materials = new Map(), textures = [], geometries = [], time = { value: 0 };
+  const sky={value:new THREE.Color('#82b8db')},horizon={value:new THREE.Color('#f9edda')};
+  const sunAxis={value:new THREE.Vector3(.65,.62,.42).normalize()},disc={value:new THREE.Color('#fff0b4')};
   const counts = { waterBodies: 0, sourceHoles: 0, shoreTriangles: 0, textures: 0 };
   const size = clamp(Math.round(textureSize), 32, 256);
+  // One shared, mip-filtered pair of wind fields breaks the repeated wave
+  // fronts. It is sampled in metres and never moves a shoreline vertex.
+  const windBytes = new Uint8Array(128*128*2);
+  let windSeed=491;
+  for(let i=0;i<windBytes.length;i++){
+    windSeed=(Math.imul(windSeed,1664525)+1013904223)>>>0;
+    windBytes[i]=windSeed>>>24;
+  }
+  const wind=new THREE.DataTexture(windBytes,128,128,THREE.RGFormat);
+  wind.wrapS=wind.wrapT=THREE.RepeatWrapping;wind.generateMipmaps=true;
+  wind.minFilter=THREE.LinearMipmapLinearFilter;wind.magFilter=THREE.LinearFilter;wind.needsUpdate=true;
+  textures.push(wind);
   const shoreMaterial = new THREE.MeshStandardMaterial({ name: '潮湿的岸沿土石 · 外观估计', color: '#6c7058', roughness: .94, metalness: 0, vertexColors: true });
   shoreMaterial.userData = { basis: 'A low contact strip within source water only; not a surveyed bank or a continuous artificial retaining wall', heightRangeMetres: [.006, .032] };
   let disposed = false;
@@ -135,13 +149,16 @@ export function createWaterDetails(THREE, { records = [], shoreline = true, text
     const metricBounds = { value: new THREE.Vector4(bounds.minX, bounds.minZ, 1 / width, 1 / depth) };
     material.onBeforeCompile = shader => {
       shader.uniforms.uLakeTime = time;
+      shader.uniforms.uLakeWind = {value:wind};
+      Object.assign(shader.uniforms,{lakeSky:sky,lakeHorizon:horizon,lakeSun:sunAxis,lakeDisc:disc});
       shader.uniforms.uLakeBounds = metricBounds;
       shader.uniforms.uLakeShoreDistance = { value: shoreDistance };
       shader.vertexShader = `varying vec3 vLakeWorldPosition;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLakeWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;');
       shader.fragmentShader = `
+uniform vec3 lakeSky,lakeHorizon,lakeSun,lakeDisc;
 uniform float uLakeTime;
 uniform vec4 uLakeBounds;
-uniform sampler2D uLakeShoreDistance;
+uniform sampler2D uLakeShoreDistance,uLakeWind;
 varying vec3 vLakeWorldPosition;
 ${shader.fragmentShader}`
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -154,14 +171,20 @@ roughnessFactor = mix(roughnessFactor, 0.39, lakeShallow * 0.7);`)
 // derivatives perturb the surface normal without shifting shoreline vertices.
 vec2 p = vLakeWorldPosition.xz;
 float slow = sin(p.x * 0.18 + p.y * 0.11 - uLakeTime * 0.36);
-float waveA = cos(dot(p, vec2(2.8, 1.4)) - uLakeTime * 1.2 + slow * 0.35);
-float waveB = cos(dot(p, vec2(-5.2, 7.1)) - uLakeTime * 1.7);
-float waveC = cos(dot(p, vec2(19.0, 11.0)) - uLakeTime * 2.4);
+// Vary wave direction within each patch instead of repeating parallel bands.
+float gust = sin(p.x*.255+cos(p.y*.27)+slow)*cos(p.y*.21-uLakeTime*.43+slow);
+vec2 current=texture2D(uLakeWind,(p*.86+vec2(-.14,.09)*uLakeTime)/128.).rg-.5;
+vec2 flicker=texture2D(uLakeWind,(p*vec2(5.4,1.78)+vec2(-.84,.18)*uLakeTime)/128.).rg-.5;
+float crossWind = current.r*4.5 + current.g*1.8;
+float waveA = cos(dot(p, vec2(2.8, 1.4)) - uLakeTime * 1.2 + slow*3.4 + gust*4.2 + crossWind*1.3);
+float waveB = cos(dot(p, vec2(-5.2, 7.1)) - uLakeTime * 1.7 + crossWind*2.1 - gust*3.);
+float waveC = cos(dot(p, vec2(19.0, 11.0)) - uLakeTime * 2.4 + waveA*2.3);
 vec2 slope = vec2(2.8, 1.4) * (0.007 * waveA) + vec2(-5.2, 7.1) * (0.0018 * waveB) + vec2(19.0, 11.0) * (0.00035 * waveC);
 // Fade subpixel ripples at distance, avoiding noisy shimmering from the overview.
 float footprint = max(length(dFdx(p)), length(dFdy(p)));
 float rippleVisibility = 1.0 / (1.0 + footprint * 3.0);
-normal = normalize(normal + mat3(viewMatrix) * vec3(-slope.x, 0.0, -slope.y) * mix(0.5, 1.0, rippleVisibility));
+slope = (slope+current*.032+flicker*.087)*mix(.25,1.,rippleVisibility)*(.97+.28*gust);
+normal = normalize(normal + mat3(viewMatrix) * vec3(-slope.x, 0.0, -slope.y));
 nonPerturbedNormal = normal;`);
       if (record === reflectedRecord) {
         shader.uniforms.uLakeReflection = { value: reflectionTarget.texture };
@@ -196,6 +219,20 @@ if (uLakeReflectionAvailable > 0.5) {
 }
 #include <opaque_fragment>`);
       }
+      // Sky colours and the broken sun path also work with reflections off.
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+vec3 rayToLake=normalize(vLakeWorldPosition-cameraPosition);
+vec3 waterN=normalize(vec3(-slope.x,1.,-slope.y));
+vec3 reflectedRay=reflect(rayToLake,waterN);
+float grazing=1.-clamp(-rayToLake.y,0.,1.);
+vec3 skyWash=mix(lakeHorizon,lakeSky,smoothstep(0.,.48,reflectedRay.y));
+float glitter=pow(clamp(dot(reflectedRay,lakeSun),0.,1.),460.);
+float sparkle=pow(clamp(dot(reflectedRay,lakeSun),0.,1.),4400.);
+float waveShade=.78+(.08*waveA+.074*waveB+.06*waveC)*rippleVisibility+.039*gust;
+outgoingLight=mix(outgoingLight*vec3(.78,1.04,1.23),skyWash*waveShade,(.12+.32*grazing*grazing)*(1.-.6*lakeShallow));
+float fleck=smoothstep(-.19,.23,flicker.x+current.y*.45);
+outgoingLight+=lakeDisc*(glitter*.26+sparkle*1.08)*(.32+.68*rippleVisibility)*(.25+1.15*fleck);
+#include <opaque_fragment>`);
     };
     material.customProgramCacheKey = () => record === reflectedRecord ? 'source-lake-ripples-reflection-v2' : 'source-lake-ripples-v1';
     materials.set(record.id, material);
@@ -350,6 +387,12 @@ if (uLakeReflectionAvailable > 0.5) {
 
   return {
     group, counts, renderReflection,
+    setDaylight(preset){
+      sky.value.set(preset.middle);horizon.value.set(preset.horizon);
+      sunAxis.value.fromArray(preset.offset).normalize();
+      disc.value.set(preset.disc).multiplyScalar(preset.night?.19:1);
+      reflectionAvailable.value=0;
+    },
     setReflectionBudget({enabled=true,intervalMs=125}={}) {
       const next=!!enabled;
       if(next!==reflectionEnabled){reflectionEnabled=next;reflectionAvailable.value=0;lastReflectionAt=-Infinity;}

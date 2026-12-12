@@ -54,13 +54,13 @@ test('preference survives reconstruction and denied localStorage is harmless',()
 test('sky follows the camera, fog accommodates flight and tsunami retains fog ownership',()=>{
   const f=setup(),{atmosphere,scene,camera}=f;
   camera.position.set(100,500,-800);atmosphere.update(camera);
-  assert.ok(atmosphere.sky.position.equals(camera.position));assert.equal(scene.fog.near,430+380*.9);assert.equal(scene.fog.far,2900+380*1.3);
-  atmosphere.update(camera,{overviewLift:0});assert.equal(scene.fog.near,430);
+  assert.ok(atmosphere.sky.position.equals(camera.position));assert.equal(scene.fog.near,ATMOSPHERE_PRESETS.day.fogNear+380*.95);assert.equal(scene.fog.far,ATMOSPHERE_PRESETS.day.fogFar+380*2.35);
+  atmosphere.update(camera,{overviewLift:0});assert.equal(scene.fog.near,ATMOSPHERE_PRESETS.day.fogNear);
   const immersion=new THREE.Fog('#074c5e',.2,36);immersion.name='campus-tsunami-immersion';scene.fog=immersion;
   atmosphere.update(camera);assert.equal(atmosphere.sky.visible,false);
   atmosphere.setMode('sunset');assert.equal(immersion.color.getHexString(),'074c5e');assert.equal(immersion.near,.2);assert.equal(immersion.far,36);
   scene.fog=f.original.fog;atmosphere.update(camera,{overviewLift:0});assert.equal(atmosphere.sky.visible,true);
-  assert.equal(scene.fog.color.getHexString(),new THREE.Color(ATMOSPHERE_PRESETS.sunset.fog).getHexString());assert.equal(scene.fog.near,330);
+  assert.equal(scene.fog.color.getHexString(),new THREE.Color(ATMOSPHERE_PRESETS.sunset.fog).getHexString());assert.equal(scene.fog.near,ATMOSPHERE_PRESETS.sunset.fogNear);
   atmosphere.dispose();
 });
 test('context recovery environment remains authoritative and cleanup disposes only owned resources once',()=>{

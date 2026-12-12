@@ -610,7 +610,7 @@ function* buildCampus3D(THREE, model, { frame, geoToLocal, progressive=false,ini
     geometries.forEach(g => g.dispose()); usedMaterials.forEach(m => m.dispose()); group.removeFromParent();
   }
   function tick(dt,camera){return forecourt?.update?.(dt,camera)||false;}
-  const api={ group, records, counts, layers, warnings, roadEdgePlan,canteenStreetLife,
+  const api={ group, records, counts, layers, warnings, lakeLamps:lakeFurniture.fixtures, streetSurfaces:surfaces, glazing:glassMaterial, roadEdgePlan,canteenStreetLife,
     lifeSciencePlan:lifeScienceBuilding?.plan,lifeScienceViewpoints:lifeScienceBuilding?.viewpoints,
     optoEntry:optoBuilding?{...optoBuilding.entry,label:'光电信息大楼 · C118 报告厅'}:null,optoEntries:optoBuilding?.entries||[],optoViewpoints:optoBuilding?.viewpoints,optoPhotoViewpoints:optoBuilding?.photoViewpoints,optoApproachPlan:optoApproach.plan,
     gatePlan:campusGates.plan,gateViewpoints:campusGates.viewpoints,

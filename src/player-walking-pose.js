@@ -39,7 +39,10 @@ export function refineWalkingUpperBodyPose(pose,{speed=0,progress=0,drive=0,armP
     const key=side<0?'L':'R';
     const shoulder=[side*.164,.87+.445*c+.122*s,.20+.445*s-.122*c+pose.bodyOffsetZ];
     const swing=(armPhase??Math.sin(phase))*side*(.32*activity+.18*run+.18*air);
-    const upperAngle=swing-.025-.24*air,forearmAngle=upperAngle+.10+.14*activity+.42*run+.68*air;
+    // Balance the elbow bend around the relaxed vertical. With the whole
+    // bend applied forward even the trailing hand stayed in front of the hip.
+    const flex=.10+.23*activity+.65*run+.42*air;
+    const upperAngle=swing-.46*flex+.02-.06*air,forearmAngle=upperAngle+flex;
     const upperLength=Math.sqrt(.265**2-.045**2),lowerLength=Math.sqrt(.245**2-.014**2);
     const elbow=[side*.209,shoulder[1]-Math.cos(upperAngle)*upperLength,shoulder[2]-Math.sin(upperAngle)*upperLength];
     const hand=[side*.223,elbow[1]-Math.cos(forearmAngle)*lowerLength,elbow[2]-Math.sin(forearmAngle)*lowerLength];
@@ -63,11 +66,11 @@ export function stridePose(pose,state){
   const span=(.48+.17*run)*move;
   const support=span/length;
   const step=cycle-Math.floor(cycle);
-  const swing=Math.cos(Math.PI*(cycle-support*.5));
+  // Freeze the same leading side on takeoff as the planted stride.
+  const leadArm=Math.cos((cycle+(1-support)*.5)*Math.PI)>=0?1:-1;
   const bob=move*(-.026-.024*run*Math.cos((step-support*.5)*2*Math.PI))*(1-air)
     -compression+.004*Math.sin(elapsed*2.7)*(1-move);
   const roll=Math.max(-.16,Math.min(.16,(state.yawRate||0)*.045))*run;
-  const twist=-swing*run*.16;
   const drive=run*run*.12+Math.max(-.06,Math.min(.065,(state.acceleration||0)*.005))*move+.08*air+compression*.8;
   pose.shoeAngle={};
   for(const side of [-1,1]){
@@ -77,9 +80,9 @@ export function stridePose(pose,state){
     // advances. Recover over the other foot with a bent knee and toe roll.
     const u=Math.max(0,(t-support)/(2-support));
     const rise=Math.sin(u*Math.PI);
-    const travel=u===0?t/support:.5+.5*Math.cos(u*Math.PI);
-    const lead=(Math.cos(cycle*Math.PI)>=0?1:-1)*side;
-    const lift=rise*(.105+.16*run)*move*(1+.38*Math.cos(u*Math.PI));
+    const travel=support===0 ? .5 : u===0 ? t/support : .5+.5*Math.cos(u*Math.PI);
+    const lead=leadArm*side;
+    const lift=rise*(.09+.13*run)*move*(1+.18*Math.cos(u*Math.PI));
     const ankle=pose.points['ankle'+key];
     ankle[1]=.065+lift*(1-air)+air*(lead<0?.22:.31);
     ankle[2]=.09+span*(travel-.5)*(1-air)+air*(lead<0?-.21:.40);
@@ -87,8 +90,12 @@ export function stridePose(pose,state){
     pose.shoeAngle['ankle'+key]=-rise*(.13+run*.55)*move*(1-u)*(1-air)-(lead>0?.62:.1)*air;
   }
   refineWalkingLegPose(pose,Math.max(speed,air));
-  const leadArm=Math.cos(cycle*Math.PI)>=0?1:-1;
-  refineWalkingUpperBodyPose(pose,{speed:walkingAnimationSpeed(speed),drive,
-    armPhase:swing*(1-air)+leadArm*air,air});
+  // The planted foot travels linearly while the recovering foot eases.
+  // Their crossover is not a sine zero. Use the actual shoe separation
+  // for BOTH shoulder rotation and arm swing, also across takeoff/landing.
+  const separation=pose.points.ankleR[2]-pose.points.ankleL[2];
+  const swing=Math.max(-1,Math.min(1,separation/Math.max(.18,span*.86)));
+  const twist=swing*run*.15;
+  refineWalkingUpperBodyPose(pose,{speed:walkingAnimationSpeed(speed),drive,armPhase:swing,air});
   return {bob,roll,twist};
 }

@@ -12,6 +12,8 @@ export function createStreetDetails(THREE,route,surfaces,{treesForPits=route.roa
   const group=new THREE.Group();group.name='照片参考 · 路缘铺装与树池';
   group.userData={component:'photo-informed-street-details',dimensionsEvidence:'estimated',positionEvidence:'inferred along source road corridors; not surveyed fixtures',clearanceEvidence:'full inferred footprints exclude source road and footway ribbons; no invented dorm access'};
   const obstructsRoad=createRoadClearance(route),placements={curbs:[],paving:[],treePits:[]};
+  // Trees on the outer grass verge don't imply a new pavement, raised curb or pit.
+  const pavementTrees=(route.roadsideTrees||[]).filter(t=>!t.verge);
   const batches=new Map(),geometries=new Set(),materials=new Set();
   const own=m=>{materials.add(m);return m;};
   const curb=own(surfaces.concrete.clone());curb.color.set('#777b78');
@@ -49,7 +51,7 @@ export function createStreetDetails(THREE,route,surfaces,{treesForPits=route.roa
       // The photo-inferred row of trees provides the corridor for this detail.
       for(const side of[-1,1]) {
         const sideX=x+nx*(segment.width/2+1.65)*side,sideZ=z+nz*(segment.width/2+1.65)*side;
-        if(!(route.roadsideTrees||[]).some(t=>Math.hypot(t.x-sideX,t.z-sideZ)<16))continue;
+        if(!pavementTrees.some(t=>Math.hypot(t.x-sideX,t.z-sideZ)<16))continue;
         const edge=segment.width/2+.105,px=x+nx*(edge+1.1)*side,pz=z+nz*(edge+1.1)*side;
         // Keep the source branch opening continuous. A nearby tree is not
         // evidence that a pavement or raised kerb may cover an access road.
@@ -78,7 +80,7 @@ export function createStreetDetails(THREE,route,surfaces,{treesForPits=route.roa
   for(const tree of treesForPits) {
     // The user's lakeside frames show trunks in continuous grass/soil, not
     // a row of isolated square raised tree pits. Keep the trees themselves.
-    if(tree.sourceRoadId==='way/97080595')continue;
+    if(tree.verge||tree.sourceRoadId==='way/97080595')continue;
     const near=route.locate({x:tree.x,z:tree.z}),yaw=near.yaw+Math.PI/2;
     if(obstructsRoad(tree.x,tree.z,1.8,1.8,yaw)){clearanceOmissions++;continue;}
     placements.treePits.push({x:tree.x,z:tree.z,width:1.8,depth:1.8,yaw,sourceRoadId:tree.sourceRoadId});

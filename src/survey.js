@@ -28,6 +28,7 @@ import { mountCampusReferenceAtlas } from './campus-reference-atlas.js';
 import { createCampusSports } from './campus-sports.js';
 import { cacheStaticTransforms } from './render-performance.js';
 import { createSurfaceMaterials, createMorningEnvironment, applyWorldUV } from "./surface-materials.js";
+import {createCampusLighting} from './campus-lighting.js';
 import "./survey.css";
 import "./campus-water-controls.css";
 import "./transport-ui.css";
@@ -166,6 +167,7 @@ let fc,
   campus,
   campusSports,
   waterDetails,
+  campusLighting,
   riverTerrain,
   fieldGroupQr,
   eastNineBuildersPoster,
@@ -227,7 +229,8 @@ const diagnostics=mountRuntimeDiagnostics({document,window,canvas,renderer,scene
 let pendingLandmark=new URLSearchParams(location.search).get('place');
 const qualityUI=mountPerformanceUI({document,storage:getQualityStorage(),mode:qualityBudget.mode,onChange(mode){performanceQuality.setMode(mode);applyPerformanceBudget();canvas.focus({preventScroll:true});}});
 // Local visual preference; independent of the host's activity phase.
-function syncAtmosphereLighting(mode){
+function syncAtmosphereLighting(mode,preset){
+  campusLighting?.setDaylight(preset);
   shadowDirection.copy(sunOffset).normalize();
   shadowRight.crossVectors(new THREE.Vector3(0,1,0),shadowDirection).normalize();
   shadowUp.crossVectors(shadowDirection,shadowRight).normalize();
@@ -237,7 +240,7 @@ function syncAtmosphereLighting(mode){
   canvas.dataset.timeOfDay=mode;needsRender=true;
 }
 const atmosphere=createCampusAtmosphere({THREE,scene,renderer,hemisphere,sun,sunOffset,daylight,storage:getQualityStorage(),onChange:syncAtmosphereLighting,invalidate:()=>{needsRender=true;}});
-syncAtmosphereLighting(atmosphere.mode);
+syncAtmosphereLighting(atmosphere.mode,atmosphere.preset);
 mountAtmosphereUI({document,host:document.getElementById('player-guide-settings'),atmosphere,onChange:()=>canvas.focus({preventScroll:true})});
 campusMusic.update({atmosphere:atmosphere.mode});
 atmosphere.subscribe(mode=>campusMusic.update({atmosphere:mode}));
@@ -641,6 +644,7 @@ function applyLayers() {
   const threeD = layerSettings.symbolic;
   riverTerrain?.setEnabled(threeD);
   campus?.setVisible(threeD);
+  campusLighting?.setVisible(threeD);
   if(campusSports)campusSports.group.visible=threeD&&layerSettings.water;
   waterDetails?.setVisible(threeD && layerSettings.water);
   commute?.setVisible(threeD);
@@ -724,6 +728,7 @@ async function loadDataset(data, manifest = {}) {
     height: 0,
     coordinateSystem: "EPSG:4326",
   });
+  campusLighting?.dispose();campusLighting=null;
   commute?.dispose();
   commute = null;
   campusBuildAbort?.abort();campusBuildAbort=new AbortController();datasetBuildAbort=campusBuildAbort;
@@ -781,7 +786,12 @@ async function loadDataset(data, manifest = {}) {
       extraActivityParking: campus.canteenStreetLife?.plan.parking||[],
       focusBox: fitBox, notify: toast,
       onPlayerModeChange:mode=>campusMusic.update({mode}),
-      onRouteChange: route => campus.setDetailedRoadIds(route.segments.map(segment=>segment.sourceId)),
+      onRouteChange: (route,visual) => {
+        campus.setDetailedRoadIds(route.segments.map(segment=>segment.sourceId));
+        campusLighting?.dispose();
+        campusLighting=createCampusLighting(THREE,{scene,campus,visual,ground:surfaces.ground,water:waterDetails,preset:atmosphere.preset,handheld:renderProfile.handheld});
+        campusLighting.setVisible(layerSettings.symbolic);
+      },
       invalidate: () => { needsRender = true; },
       cancelCameraAnimation: () => { animation = null; },
       enable3D: () => {

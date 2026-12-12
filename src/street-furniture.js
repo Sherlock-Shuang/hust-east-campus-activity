@@ -33,6 +33,7 @@ export function createStreetFurniture(THREE,route,surfaces) {
   const metal=layer.own(new THREE.MeshStandardMaterial({color:'#74827e',roughness:.5,metalness:.52}));
   const dark=layer.own(new THREE.MeshStandardMaterial({color:'#343f3c',roughness:.68,metalness:.28}));
   const lens=layer.own(new THREE.MeshStandardMaterial({color:'#d9e6de',roughness:.37,metalness:0}));
+  lens.userData.campusLamp=true;
   const dummy=new THREE.Object3D(),local=new THREE.Object3D(),matrix=new THREE.Matrix4();
   const fixtures=[],junctions=[...(route.trafficSignals||[]),...(route.crossings||[])],obstructsRoad=createRoadClearance(route);
   function put(g,m,x=0,y=0,z=0,rotationX=0,rotationZ=0){local.position.set(x,y,z);local.rotation.set(rotationX,0,rotationZ);local.scale.set(1,1,1);local.updateMatrix();matrix.multiplyMatrices(dummy.matrix,local.matrix);layer.add(g,m,matrix);}
@@ -98,6 +99,7 @@ export function createLakesideLamps(THREE,fixtures,surfaces) {
   const black=layer.own(new THREE.MeshStandardMaterial({color:'#34423b',roughness:.62,metalness:.30}));
   const rim=layer.own(new THREE.MeshStandardMaterial({color:'#59665d',roughness:.48,metalness:.48}));
   const diffuser=layer.own(new THREE.MeshStandardMaterial({color:'#c4cfc3',roughness:.43,metalness:0}));
+  diffuser.userData.campusLamp=true;
   const base=layer.own(surfaces.concrete.clone());base.color.set('#9eaa9b');
   const dummy=new THREE.Object3D(),local=new THREE.Object3D(),matrix=new THREE.Matrix4();
   const accepted=[];

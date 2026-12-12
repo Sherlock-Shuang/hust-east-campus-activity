@@ -30,19 +30,37 @@ function addSuitShader(material){
       // Fwidth fades subpixel weave and keeps black web ink stable at distance.
       float weaveScale=max(fwidth(vSuitRest.y*1000.),fwidth(vSuitRest.x*1000.));
       float weave=sin(vSuitRest.y*6000.)*sin(vSuitRest.x*6000.)*.022*(1.-smoothstep(.3,1.2,weaveScale));
-      diffuseColor.rgb*=1.+weave;
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.17,web*vSuitCoordinates.z*.72);
+      // A textile panel line and a folded edge follow the bind pose, so
+      // the panels never skate when the elbows or knees flex.
+      vec3 cut=vec3(abs(vSuitRest.x),vSuitRest.y,vSuitRest.z);
+      float chest=1.-smoothstep(.19,.225,cut.x);
+      float core=chest*smoothstep(.94,1.025,cut.y)*(1.-smoothstep(1.39,1.46,cut.y));
+      float band=abs(cut.x-(.079+clamp((cut.y-1.02)*.34,0.,.079)));
+      float hem=abs(cut.y-(1.043+.34*cut.x));
+      float line=min(band,hem);
+      float legCut=abs(cut.x-.145+.032*smoothstep(.46,.89,cut.y));
+      float gate=smoothstep(.25,.46,cut.y)*(1.-smoothstep(.88,.97,cut.y));
+      float edgeAA=max(.0007,fwidth(line)*.65);
+      float piping=core*(1.-smoothstep(.003-edgeAA,.003+edgeAA,line));
+      piping+=gate*.70*(1.-smoothstep(.002,.003+fwidth(legCut),legCut));
+      float ribbed=cos(vSuitRest.y*514.+sin(u*3.14)*1.8)*(1.-smoothstep(.15,.8,fwidth(vSuitRest.y)*82.));
+      float thread=web*vSuitCoordinates.z*(1.-smoothstep(.36,1.2,max(au,av)));
+      diffuseColor.rgb*=vec3(1.22,1.06,1.12)*(1.+weave+.043*ribbed);
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.17,thread*.87);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.019,.031,.049),piping*.90);
+      diffuseColor.rgb+=vec3(.13,.16,.19)*piping*smoothstep(.001,.004,line);
       if(abs(vSuitRest.z)>.078&&vSuitRest.y>1.16&&vSuitRest.y<1.43&&abs(vSuitRest.x)<.082){
         float insignia=spiderEmblem(vec2(vSuitRest.x,vSuitRest.y-1.296));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.009,.013,.020),insignia);
       }`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
       float textileFilter=1.-smoothstep(.25,1.0,max(fwidth(vSuitRest.x*1000.),fwidth(vSuitRest.y*1000.)));
-      float textileHeight=sin(vSuitRest.x*6000.)*sin(vSuitRest.y*6000.)*.000012*textileFilter;
+      float textileHeight=sin(vSuitRest.x*6000.)*sin(vSuitRest.y*6000.)*.000012*textileFilter
+        +.0009*thread+.0013*piping+.000065*ribbed;
       vec3 clothDx=dFdx(-vViewPosition),clothDy=dFdy(-vViewPosition),clothR1=cross(clothDy,normal),clothR2=cross(normal,clothDx);
       float clothDet=dot(clothDx,clothR1);
       normal=normalize(max(abs(clothDet),1.e-9)*normal-sign(clothDet)*(dFdx(textileHeight)*clothR1+dFdy(textileHeight)*clothR2));`);
   };
-  material.customProgramCacheKey=()=> 'spider-continuous-suit-v2';
+  material.customProgramCacheKey=()=> 'spider-continuous-suit-v3';
 }
 
 export function createSpiderModel(THREE){
@@ -51,14 +69,14 @@ export function createSpiderModel(THREE){
   const resources={geometries:new Set(),materials:new Set()};
   const ownG=g=>(resources.geometries.add(g),g),ownM=m=>(resources.materials.add(m),m);
   const material=(color,roughness=.7,metalness=.02,extra={})=>ownM(new THREE.MeshStandardMaterial({color,roughness,metalness,...extra}));
-  const black=material('#171b25',.72,.02,{side:THREE.DoubleSide}),white=material('#e8eee8',.30,.05,{side:THREE.DoubleSide});
+  const black=material('#101622',.35,.33,{side:THREE.DoubleSide}),white=material('#e6f5ff',.16,.12,{side:THREE.DoubleSide,emissive:'#9bc6d4',emissiveIntensity:.24});
   const webMaterial=material('#e9eee7',.69,.05,{emissive:'#768179',emissiveIntensity:.12});
   const fibreMaterial=ownM(new THREE.LineBasicMaterial({color:'#d5e2db',transparent:true,opacity:.56}));
   function mesh(parent,geometry,mat,name,pos=[0,0,0],rot=[0,0,0]){const m=new THREE.Mesh(ownG(geometry),mat);m.name=name;m.position.set(...pos);m.rotation.set(...rot);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
   const template=buildSkinTemplate(THREE),skinGeometry=ownG(new THREE.BufferGeometry());
   for(const [name,data,size]of[['position',template.positions,3],['normal',template.normals,3],['skinIndex',template.skinIndices,4],['skinWeight',template.skinWeights,4],['color',template.colors,3],['suitCoordinates',template.suitCoords,3]])skinGeometry.setAttribute(name,new THREE.BufferAttribute(data.slice(),size));
   skinGeometry.setIndex(new THREE.BufferAttribute(template.indices.slice(),1));
-  const suit=ownM(new THREE.MeshPhysicalMaterial({color:'#ffffff',vertexColors:true,roughness:.72,metalness:0,sheen:.28,sheenRoughness:.84,sheenColor:'#66718b'}));addSuitShader(suit);
+  const suit=ownM(new THREE.MeshPhysicalMaterial({color:'#ffffff',vertexColors:true,roughness:.54,metalness:.045,sheen:.46,sheenRoughness:.66,sheenColor:'#899bc1'}));addSuitShader(suit);
   const skin=new THREE.SkinnedMesh(skinGeometry,suit);skin.name='spider-continuous-skin';skin.castShadow=true;skin.receiveShadow=true;skin.frustumCulled=false;character.add(skin);
   const restUp=new THREE.Vector3(0,1,0),bones=[],boneByName={},dir=new THREE.Vector3(),tempQ=new THREE.Quaternion();
   const rig=new THREE.Group();rig.name='spider-anatomical-rig';character.add(rig);
@@ -70,7 +88,7 @@ export function createSpiderModel(THREE){
     const control=[[.012,1.653],[.039,1.675],[.069,1.682],[.071,1.660],[.058,1.640],[.032,1.635]],cx=.041,cy=1.655;
     const curve=new THREE.CatmullRomCurve3(control.map(([x,y])=>new THREE.Vector3(side*(cx+(x-cx)*scale),cy+(y-cy)*scale,0)),true,'centripetal');
     const n=48,rings=5,positions=[],indices=[];
-    for(let r=0;r<=rings;r++)for(let i=0;i<=n;i++){const t=r/rings,p=curve.getPoint(i/n),x=side*cx+(p.x-side*cx)*t,y=cy+(p.y-cy)*t;positions.push(x-headBase.x,y-headBase.y,faceZ(x,y)-offset-headBase.z);}
+    for(let r=0;r<=rings;r++)for(let i=0;i<=n;i++){const t=r/rings,p=curve.getPoint(i/n),x=side*cx+(p.x-side*cx)*t,y=cy+(p.y-cy)*t;positions.push(x-headBase.x,y-headBase.y,faceZ(x,y)-offset-(1-t*t)*.006-headBase.z);}
     for(let r=0;r<rings;r++)for(let i=0;i<n;i++){const a=r*(n+1)+i,b=a+n+1;indices.push(a,b,a+1,a+1,b,b+1);}
     const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();return mesh(headBone,g,mat,name);
   }
@@ -140,7 +158,7 @@ export function createSpiderModel(THREE){
     legLengths[key]=['thigh','shin'].map(s=>{const d=template.defs.find(d=>d.name===s+key);return d.a.distanceTo(d.b);});
   }
   for(const key of['pelvisBase','spine','chestTop','neckTop','headTop']){points[key]=new THREE.Vector3();targets[key]=new THREE.Vector3();}
-  let elapsed=0,wasGrounded=true,lastVerticalSpeed=0,impact=0,disposed=false,initialized=false,lastAttached=false,releaseAge=10,kickAge=10,chestTwist=0,pelvisTwist=0,lastPointPhase='idle',pointLaunchAge=0;
+  let groundPhase=0,elapsed=0,wasGrounded=true,lastVerticalSpeed=0,impact=0,disposed=false,initialized=false,lastAttached=false,releaseAge=10,kickAge=10,chestTwist=0,pelvisTwist=0,lastPointPhase='idle',pointLaunchAge=0;
   function assign(name,x,y,z){return targets[name].set(x,y,z);}
   function bodyPoint(name,x,y,z){
     if(y>.180){bodyBase.set(0,.180,0).applyQuaternion(pelvisQ).add(hipOrigin);return assign(name,x,y-.180,z).applyQuaternion(torsoQ).add(bodyBase);}
@@ -225,7 +243,10 @@ export function createSpiderModel(THREE){
     const kick=attached?clamp(num(state.bottomKick,Math.exp(-kickAge*9)),0,1):0;
     const swingPhase=state.swingPhase||(vertical<-1?'downswing':vertical>1?'upswing':'bottom');
     const entry=attached?Math.exp(-num(state.attachAge,2)*5):0;
-    const clock=num(state.elapsed,elapsed),phase=clock*(8.7+run*2.2),breath=Math.sin(clock*2.2)*.0018;
+    // Integrate cadence instead of multiplying a long session clock by
+    // the current speed. A change of pace must never scramble the limbs.
+    if(grounded&&!preview)groundPhase=(groundPhase+step*Math.min(speed,6)*Math.PI/(.64+.145*Math.min(speed,6)))%TAU;
+    const clock=num(state.elapsed,elapsed),phase=grounded?groundPhase:clock*9.6,breath=Math.sin(clock*2.2)*.0018;
     group.updateWorldMatrix(true,false);inverseWorld.copy(group.matrixWorld).invert();
     if(attached){anchorLocal.set(state.anchor.x,state.anchor.y,state.anchor.z).applyMatrix4(inverseWorld);poseAnchor.copy(anchorLocal).applyMatrix4(inverseCharacter);}
     for(let i=0;i<zipCount;i++){zipLocal[i].set(state.zipAnchors[i].x,state.zipAnchors[i].y,state.zipAnchors[i].z).applyMatrix4(inverseWorld);zipPose[i].copy(zipLocal[i]).applyMatrix4(inverseCharacter);}
@@ -242,7 +263,7 @@ export function createSpiderModel(THREE){
     if(pointLaunch)tilt=-.60*(1-launchExtend)-.10;
     if(trickWeight)tilt=sideTrick?-.12-trickTuck*.16:trickType==='backflip'?.03-trickTuck*.31:-.16-trickTuck*.32;
     const handSide=num(state.swingHand,1)<0?-1:1;
-    const twist=attached?handSide*(.08+kick*.19-rise*.04):(zipCount||pointPhase!=='idle')?0:trickWeight?trickSide*trickTuck*.21:diving?0:Math.sin(phase)*running*.045+handSide*(release*.12+releaseOpen*.30);
+    const twist=attached?handSide*(.08+kick*.19-rise*.04):(zipCount||pointPhase!=='idle')?0:trickWeight?trickSide*trickTuck*.21:diving?0:-Math.sin(phase)*running*.105+handSide*(release*.12+releaseOpen*.30);
     torsoEuler.set(clamp(tilt,-.80,.32),twist,attached?clamp(num(state.lean)*-.30,-.10,.10):sideTrick&&trickWeight?trickSide*trickTuck*.12:0);torsoQ.setFromEuler(torsoEuler);
     // Counter-rotate the pelvis rather than making the entire torso one rigid
     // rod. Axial twist is also applied to the skin bones below, not only to
@@ -274,9 +295,9 @@ export function createSpiderModel(THREE){
           assign(`wrist${key}`,side*(.40-.15*trickTuck),1.17-trickTuck*.23,-.06-trickTuck*.26);
         }
       }else if(grounded){
-        const lift=Math.max(0,Math.cos(phase+(side<0?Math.PI:0)))*.105*running;
+        const lift=Math.max(0,Math.cos(phase+(side<0?Math.PI:0)))*.167*running;
         assign(`ankle${key}`,side*.108,.090+lift,-stride*.265+.014);
-        assign(`wrist${key}`,side*(.278+crouch*.08),hipOrigin.y-.055+crouch*.14,stride*.25-.020-crouch*.19);
+        assign(`wrist${key}`,side*(.278+crouch*.08),hipOrigin.y-.055+crouch*.14+running*.104-stride*.047,stride*.285-.020-crouch*.19-running*.077);
       }else if(zipCount){
         const zipHand=zipCount===2||(key===handKey),i=zipCount===2?(key==='L'?0:1):0;
         assign(`ankle${key}`,side*.135,.23+(side===handSide?.18:.05)+zipPull*.14,.24+(side===handSide?.13:0));

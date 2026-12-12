@@ -30,7 +30,7 @@ export function createCommuteExperience({ THREE, scene, camera, controls, canvas
   const activityParking=()=>[...optoParking(),...extraActivityParking.map((p,index)=>({...p,id:-300001-index,activityId:p.id,activityRegion:'canteen-street',kind:'scooter',type:'scooter',phase:'parked',active:true,contactMode:'independent'}))];
   let visual = createCommuteScene(THREE, scene, route, trafficSimulation,{model,activityParking:activityParking()});
   let npcTransport = createNpcTransport({THREE,scene,model,route});
-  onRouteChange(route);
+  onRouteChange(route,visual);
   let player, suspended = false, running = true, visible = true, timeScale = 1, followId = null,
     lastFollow = null, followStartedAt = 0, followWaitedAt = 0, uiElapsed = 0, disposed = false, observationProgress = 0, observationMode = 'route';
   const visualCadence=createTrafficVisualCadence();
@@ -232,7 +232,7 @@ export function createCommuteExperience({ THREE, scene, camera, controls, canvas
     stopFollow();player.dispose();visual.dispose();npcTransport.dispose();residentialTraffic.dispose();route=next;
     simulation=createCommuteSimulation(route,settings);residentialTraffic=createResidentialTraffic({model,route,frame,geoToLocal});trafficSimulation=combineTrafficSources(simulation,residentialTraffic);
     optoTransportPlan=planOptoRoadTransport({model,route,frame,geoToLocal,treeReservations});
-    visual=createCommuteScene(THREE,scene,route,trafficSimulation,{model,activityParking:activityParking()});visual.setDetailDistanceScale(detailDistanceScale);visualCadence.invalidate();onRouteChange(route);player=createPlayer();
+    visual=createCommuteScene(THREE,scene,route,trafficSimulation,{model,activityParking:activityParking()});visual.setDetailDistanceScale(detailDistanceScale);visualCadence.invalidate();onRouteChange(route,visual);player=createPlayer();
     npcTransport=createNpcTransport({THREE,scene,model,route});npcTransport.setDetailDistanceScale(detailDistanceScale);npcTransport.setVisible(visible);
     observationProgress=0;observationMode='route';previousCamera.set(Infinity,Infinity,Infinity);
     updateElement('route-position-slider', { value: 0 });updateElement('route-position', { textContent: route.start.name });

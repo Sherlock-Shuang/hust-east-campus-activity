@@ -5,6 +5,7 @@ import { createRoadsterModel } from './roadster-model.js';
 import {createActorLibrary} from './commute-actors.js';
 import {stridePose,refineWalkingLegPose,refineWalkingUpperBodyPose,walkingAnimationSpeed} from './player-walking-pose.js';
 import {createPlayerClothingDetails} from './player-clothing-details.js';
+import {tailorWalker} from './player-tailoring.js';
 import {createPlayerFootContacts} from './player-foot-contacts.js';
 
 // Original, metre-scale player assets. The helicopter is an exploration vehicle,
@@ -44,6 +45,7 @@ export function createPlayerModels(THREE,{groundAt}={}){
   }
   const walkingParts=actorParts(walker,library.walker);
   const walkingDetails=createPlayerClothingDetails(THREE,{palette:library.palette,ownGeometry,ownMaterial,ownTexture});
+  const tailoring=tailorWalker(THREE,walkingParts,ownGeometry);
   const footContacts=createPlayerFootContacts(THREE,{groundAt,ownGeometry,ownMaterial,ownTexture});
   const detailAnchors=new Map([['torso',walkingParts.find(({part})=>part.joint==='torso'&&part.name==='coat').mesh],
     ...walkingParts.filter(({part})=>part.joint==='shoe'&&part.name==='rubber').map(({part,mesh})=>[part.anchor,mesh])]);
@@ -257,7 +259,12 @@ export function createPlayerModels(THREE,{groundAt}={}){
       }
 
       for(const {mesh,part}of mode==='walk'?walkingParts:ridingParts){
-        if(mode==='walk')mesh.material=!wet&&walkingDetails.materials[part.name]||part.material;
+        const tailored=tailoring.get(part);
+        if(mode==='walk'||tailored){
+          const dress=mode==='walk'?!wet:part.joint==='torso'&&part.name!=='coat';
+          mesh.material=dress&&walkingDetails.materials[part.name]||part.material;
+          mesh.geometry=(dress&&tailored)||part.geometry;
+        }
         library.partMatrix(part,agent,pose,mesh.matrix);
         if(mode==='walk'&&!wet){
           if(part.joint==='torso'||!part.joint)mesh.matrix.elements[14]+=pose.bodyOffsetZ;
